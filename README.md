@@ -2,6 +2,28 @@
 
 Extract RDF embedded in HTML and XML. Target [RDFa Core 1.1, Third Edition](https://www.w3.org/TR/rdfa-core/) and [HTML+RDFa 1.1, Second Edition](https://www.w3.org/TR/html-rdfa/). Track RDF 1.2 integration against the host-language specifications as they evolve.
 
+## XML+RDFa reader
+
+`read_xml` extracts `property` and `content` literal statements from UTF-8
+XML 1.0 input. It resolves IRI subjects and inherits `xml:base`,
+`xml:lang`, and prefix mappings. It supports plain, language-tagged, and
+explicitly typed literals and emits a statement for each predicate token.
+The [RDFa Core initial context](https://www.w3.org/2011/rdfa-context/rdfa-1.1)
+is embedded. Parsing does not fetch external resources.
+
+The reader takes a Tokio `AsyncRead`, a document byte limit, a nesting
+limit, and an async triple consumer. It awaits each consumer call before
+processing another triple, with up to 8 KiB of input read-ahead. XML token
+size is bounded by the document byte limit. A terminal error leaves
+previously accepted triples in the caller's sink.
+
+This subset rejects resource-valued properties, relationship and type
+attributes, vocabulary expansion, XML literals, blank-node subjects,
+and properties that derive their value from descendant text. HTML and
+XHTML host-language processing, RDFa 1.0, and official suite qualification
+remain open. The tests exercise the RDFa Core literal and context rules
+through the public asynchronous reader.
+
 ## Standards and conformance targets
 
 The shared RDF stack targets full [RDF 1.1](https://www.w3.org/TR/rdf11-concepts/) and
