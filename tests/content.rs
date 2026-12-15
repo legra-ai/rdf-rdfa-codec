@@ -261,3 +261,63 @@ async fn incomplete_relations_are_refused_before_any_type_statements() {
         ))
     ));
 }
+
+#[tokio::test]
+async fn explicit_resource_properties_keep_the_named_subject_for_descendants() {
+    let xml = br#"<doc prefix="ex: urn:pred:" xml:lang="en">
+        <entry about="urn:s" property="ex:link ex:related" resource="target" xml:base="objects/">
+            <label property="ex:label">Label</label>
+        </entry>
+        <entry about="urn:s" property="ex:label" resource="ignored" content="literal"/>
+        <entry about="urn:s" property="ex:count" resource="ignored" datatype="xsd:integer">007</entry>
+    </doc>"#;
+    let mut triples = Vec::new();
+    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 5);
+    let subject = Subject::Iri(Iri::parse_owned("urn:s".into()).unwrap());
+    assert!(triples.iter().all(|triple| triple.subject() == &subject));
+    let target = Term::Iri(Iri::parse_owned("https://example.org/objects/target".into()).unwrap());
+    assert_eq!(triples[0].predicate().as_str(), "urn:pred:link");
+    assert_eq!(triples[1].predicate().as_str(), "urn:pred:related");
+    assert_eq!(triples[0].object(), &target);
+    assert_eq!(triples[1].object(), &target);
+    for (triple, lexical) in triples[2..].iter().zip(["Label", "literal", "007"]) {
+        let Term::Literal(literal) = triple.object() else {
+            panic!("expected literal for {lexical}");
+        };
+        assert_eq!(literal.lexical(), lexical);
+    }
+}
+
+#[tokio::test]
+async fn resource_property_sink_is_awaited_before_the_element_closes() {
+    let (mut output, input) = tokio::io::duplex(512);
+    use tokio::io::AsyncWriteExt;
+    output
+        .write_all(br#"<doc about="urn:s" property="dc:relation" resource="urn:o">"#)
+        .await
+        .unwrap();
+    let config = config(4096, 16);
+    let result = read_xml(input, &config, async |triple| {
+        assert_eq!(
+            triple.object(),
+            &Term::Iri(Iri::parse_owned("urn:o".into()).unwrap())
+        );
+        Err("sink refusal")
+    });
+    tokio::pin!(result);
+    let poll = std::future::poll_fn(|cx| {
+        use std::future::Future;
+        std::task::Poll::Ready(result.as_mut().poll(cx))
+    })
+    .await;
+    assert!(matches!(
+        poll,
+        std::task::Poll::Ready(Err(Error::Sink("sink refusal")))
+    ));
+}
