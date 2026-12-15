@@ -13,6 +13,9 @@ It emits `rdf:type` statements from `typeof` on elements with an explicit
 named `about` subject. It emits forward and reverse relationships from
 `rel` and `rev` when `about` and `resource` name both endpoints. Descendant
 elements inherit the relationship object until they establish a subject.
+With an explicit named `about`, a `property` can also use `resource` as
+its IRI value. `content` and `datatype` retain literal precedence.
+Descendant properties of this form keep the explicit subject.
 The [RDFa Core initial context](https://www.w3.org/2011/rdfa-context/rdfa-1.1)
 is embedded. Parsing does not fetch external resources.
 
@@ -23,7 +26,7 @@ size and the shared buffer for open text-valued properties are bounded by
 the document byte limit. A terminal error leaves
 previously accepted triples in the caller's sink.
 
-This subset rejects resource-valued properties, incomplete relationships,
+This subset rejects incomplete relationships,
 `href` or `src` endpoints, implicit typed resources, vocabulary expansion, XML literals, and blank-node subjects.
 HTML and XHTML host-language processing, RDFa 1.0, and official suite qualification
 remain open. The tests exercise the RDFa Core literal and context rules

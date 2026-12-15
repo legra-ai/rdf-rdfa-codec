@@ -129,22 +129,28 @@ where
                     return Err(Error::Syntax("unbound element prefix"));
                 }
                 let attrs = attributes(resolver, &element)?;
-                let mut frame = frame(&frames, &attrs, config)?;
+                let (mut frame, property_object) =
+                    frame_and_property_object(&frames, &attrs, config)?;
                 root_seen = true;
-                let explicit_literal = match (attrs.property, attrs.content) {
-                    (Some(properties), Some(content)) => {
-                        Some((properties, attrs.datatype, content))
+                let mut property = attrs.property;
+                let explicit_literal = if property_object.is_none() {
+                    match (property.take(), attrs.content) {
+                        (Some(properties), Some(content)) => {
+                            Some((properties, attrs.datatype, content))
+                        }
+                        (Some(properties), None) => {
+                            frame.pending = Some(PendingLiteral {
+                                properties,
+                                datatype: attrs.datatype,
+                                text_start: text.len(),
+                            });
+                            pending_literals += 1;
+                            None
+                        }
+                        (None, _) => None,
                     }
-                    (Some(properties), None) => {
-                        frame.pending = Some(PendingLiteral {
-                            properties,
-                            datatype: attrs.datatype,
-                            text_start: text.len(),
-                        });
-                        pending_literals += 1;
-                        None
-                    }
-                    (None, _) => None,
+                } else {
+                    None
                 };
                 frames.push(frame);
                 if let Some(types) = attrs.types {
@@ -182,6 +188,9 @@ where
                             .map_err(Error::Sink)?;
                         }
                     }
+                }
+                if let (Some(properties), Some(object)) = (property, property_object) {
+                    emit_property(&frames, &properties, Term::Iri(object), &mut sink).await?;
                 }
                 if let Some((properties, datatype, content)) = explicit_literal {
                     emit_literals(
@@ -331,7 +340,11 @@ fn attributes<E>(
     Ok(attrs)
 }
 
-fn frame<E>(parents: &[Frame], attrs: &Attributes, config: &Config) -> Result<Frame, Error<E>> {
+fn frame_and_property_object<E>(
+    parents: &[Frame],
+    attrs: &Attributes,
+    config: &Config,
+) -> Result<(Frame, Option<Iri<String>>), Error<E>> {
     let inherited_base = parents
         .iter()
         .rev()
@@ -383,6 +396,7 @@ fn frame<E>(parents: &[Frame], attrs: &Attributes, config: &Config) -> Result<Fr
         None if parents.is_empty() => Some(resolve("", active_base)?),
         None => None,
     };
+    let mut property_object = None;
     if attrs.rel.is_some() || attrs.rev.is_some() {
         let resource = attrs
             .resource
@@ -392,11 +406,18 @@ fn frame<E>(parents: &[Frame], attrs: &Attributes, config: &Config) -> Result<Fr
                 "relationship without about and resource",
             ))?;
         frame.resource = Some(named_resource(resource, active_base, &frame, parents)?);
-    } else if attrs.resource.is_some() {
-        return Err(Error::Unsupported("resource without relationship"));
+    } else if let Some(resource) = attrs.resource.as_deref() {
+        if attrs.property.is_none() || attrs.about.is_none() {
+            return Err(Error::Unsupported(
+                "resource without explicit property subject",
+            ));
+        }
+        if attrs.content.is_none() && attrs.datatype.is_none() {
+            property_object = Some(named_resource(resource, active_base, &frame, parents)?);
+        }
     }
     frame.base = base;
-    Ok(frame)
+    Ok((frame, property_object))
 }
 
 fn named_resource<E>(
@@ -444,14 +465,26 @@ async fn emit_literals<F, E>(
 where
     F: AsyncFnMut(Triple) -> Result<(), E>,
 {
-    let literal = literal(content, datatype, frames)?;
+    let object = Term::Literal(literal(content, datatype, frames)?);
+    emit_property(frames, properties, object, sink).await
+}
+
+async fn emit_property<F, E>(
+    frames: &[Frame],
+    properties: &str,
+    object: Term,
+    sink: &mut F,
+) -> Result<(), Error<E>>
+where
+    F: AsyncFnMut(Triple) -> Result<(), E>,
+{
     let subject = current_subject(frames);
     for predicate in tokens(properties) {
         let predicate = property_iri(predicate, frames)?;
         sink(Triple::new(
             Subject::Iri(subject.clone()),
             predicate,
-            Term::Literal(literal.clone()),
+            object.clone(),
         ))
         .await
         .map_err(Error::Sink)?;
