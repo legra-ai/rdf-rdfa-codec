@@ -10,7 +10,9 @@ in document order. It resolves IRI subjects and inherits `xml:base`,
 `xml:lang`, and prefix mappings. It supports plain, language-tagged, and
 explicitly typed literals and emits a statement for each predicate token.
 It emits `rdf:type` statements from `typeof` on elements with an explicit
-named `about` subject.
+named `about` subject. It emits forward and reverse relationships from
+`rel` and `rev` when `about` and `resource` name both endpoints. Descendant
+elements inherit the relationship object until they establish a subject.
 The [RDFa Core initial context](https://www.w3.org/2011/rdfa-context/rdfa-1.1)
 is embedded. Parsing does not fetch external resources.
 
@@ -21,8 +23,8 @@ size and the shared buffer for open text-valued properties are bounded by
 the document byte limit. A terminal error leaves
 previously accepted triples in the caller's sink.
 
-This subset rejects resource-valued properties, relationship attributes,
-implicit typed resources, vocabulary expansion, XML literals, and blank-node subjects.
+This subset rejects resource-valued properties, incomplete relationships,
+`href` or `src` endpoints, implicit typed resources, vocabulary expansion, XML literals, and blank-node subjects.
 HTML and XHTML host-language processing, RDFa 1.0, and official suite qualification
 remain open. The tests exercise the RDFa Core literal and context rules
 through the public asynchronous reader.

@@ -1,4 +1,4 @@
-//! Bounded asynchronous extraction of RDFa literals and named types from XML.
+//! Bounded asynchronous extraction of RDFa statements from XML.
 
 use std::num::NonZeroUsize;
 
@@ -62,6 +62,9 @@ struct Attributes {
     content: Option<String>,
     datatype: Option<String>,
     types: Option<String>,
+    rel: Option<String>,
+    rev: Option<String>,
+    resource: Option<String>,
     namespaces: Vec<(String, String)>,
 }
 
@@ -69,6 +72,7 @@ struct Attributes {
 struct Frame {
     base: Option<Iri<String>>,
     subject: Option<Iri<String>>,
+    resource: Option<Iri<String>>,
     language: Option<Option<LanguageTag>>,
     prefixes: Vec<(String, String)>,
     pending: Option<PendingLiteral>,
@@ -159,6 +163,24 @@ where
                         ))
                         .await
                         .map_err(Error::Sink)?;
+                    }
+                }
+                if let Some(resource) = frames.last().and_then(|frame| frame.resource.as_ref()) {
+                    let subject = current_subject(&frames);
+                    for (source, predicates, target) in [
+                        (subject, attrs.rel.as_deref(), resource),
+                        (resource, attrs.rev.as_deref(), subject),
+                    ] {
+                        for predicate in predicates.into_iter().flat_map(tokens) {
+                            let predicate = property_iri(predicate, &frames)?;
+                            sink(Triple::new(
+                                Subject::Iri(source.clone()),
+                                predicate,
+                                Term::Iri(target.clone()),
+                            ))
+                            .await
+                            .map_err(Error::Sink)?;
+                        }
                     }
                 }
                 if let Some((properties, datatype, content)) = explicit_literal {
@@ -291,12 +313,12 @@ fn attributes<E>(
                 "property" => &mut attrs.property,
                 "content" => &mut attrs.content,
                 "datatype" => &mut attrs.datatype,
-                "rel" => return Err(Error::Unsupported("rel")),
-                "rev" => return Err(Error::Unsupported("rev")),
+                "rel" => &mut attrs.rel,
+                "rev" => &mut attrs.rev,
                 "typeof" => &mut attrs.types,
                 "vocab" => return Err(Error::Unsupported("vocab")),
                 "inlist" => return Err(Error::Unsupported("inlist")),
-                "resource" => return Err(Error::Unsupported("resource")),
+                "resource" => &mut attrs.resource,
                 "href" => return Err(Error::Unsupported("href")),
                 "src" => return Err(Error::Unsupported("src")),
                 _ => continue,
@@ -357,26 +379,59 @@ fn frame<E>(parents: &[Frame], attrs: &Attributes, config: &Config) -> Result<Fr
         }
     }
     frame.subject = match attrs.about.as_deref() {
-        Some(value) => {
-            let identifier = value.trim_matches(|c: char| c.is_ascii() && xml_space(c as u8));
-            if identifier.starts_with("_:") || identifier.starts_with('[') {
-                return Err(Error::Unsupported("blank-node or safe-CURIE subject"));
-            }
-            Some(
-                match expanded(
-                    identifier,
-                    std::iter::once(&frame).chain(parents.iter().rev()),
-                ) {
-                    Some(value) => parse_iri(value)?,
-                    None => resolve(identifier, active_base)?,
-                },
-            )
-        }
+        Some(value) => Some(named_resource(value, active_base, &frame, parents)?),
         None if parents.is_empty() => Some(resolve("", active_base)?),
         None => None,
     };
+    if attrs.rel.is_some() || attrs.rev.is_some() {
+        let resource = attrs
+            .resource
+            .as_deref()
+            .filter(|_| attrs.about.is_some())
+            .ok_or(Error::Unsupported(
+                "relationship without about and resource",
+            ))?;
+        frame.resource = Some(named_resource(resource, active_base, &frame, parents)?);
+    } else if attrs.resource.is_some() {
+        return Err(Error::Unsupported("resource without relationship"));
+    }
     frame.base = base;
     Ok(frame)
+}
+
+fn named_resource<E>(
+    value: &str,
+    base: &Iri<String>,
+    frame: &Frame,
+    parents: &[Frame],
+) -> Result<Iri<String>, Error<E>> {
+    let identifier = value.trim_matches(|c: char| c.is_ascii() && xml_space(c as u8));
+    if identifier.starts_with("_:") || identifier.starts_with('[') {
+        return Err(Error::Unsupported("blank-node or safe-CURIE resource"));
+    }
+    match expanded(
+        identifier,
+        std::iter::once(frame).chain(parents.iter().rev()),
+    ) {
+        Some(value) => parse_iri(value),
+        None => resolve(identifier, base),
+    }
+}
+
+fn current_subject(frames: &[Frame]) -> &Iri<String> {
+    let (current, parents) = frames
+        .split_last()
+        .expect("a statement belongs to an element");
+    current
+        .subject
+        .as_ref()
+        .or_else(|| {
+            parents
+                .iter()
+                .rev()
+                .find_map(|frame| frame.resource.as_ref().or(frame.subject.as_ref()))
+        })
+        .expect("document frame establishes an RDFa subject")
 }
 
 async fn emit_literals<F, E>(
@@ -390,11 +445,7 @@ where
     F: AsyncFnMut(Triple) -> Result<(), E>,
 {
     let literal = literal(content, datatype, frames)?;
-    let subject = frames
-        .iter()
-        .rev()
-        .find_map(|frame| frame.subject.as_ref())
-        .expect("document frame establishes an RDFa subject");
+    let subject = current_subject(frames);
     for predicate in tokens(properties) {
         let predicate = property_iri(predicate, frames)?;
         sink(Triple::new(
