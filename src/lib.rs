@@ -1,0 +1,407 @@
+//! Bounded asynchronous extraction of RDFa content literals from XML.
+
+use std::num::NonZeroUsize;
+
+use iri_rfc3987::{Iri, IriRef};
+use quick_xml::events::{BytesStart, Event};
+use quick_xml::name::{NamespaceResolver, ResolveResult};
+use quick_xml::{NsReader, XmlVersion};
+use rdf_structural_model::{LanguageTag, Literal, Subject, Term, Triple};
+use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
+
+mod initial_context;
+
+const READ_AHEAD: usize = 8192;
+const XML: &str = "http://www.w3.org/XML/1998/namespace";
+const XHTML: &str = "http://www.w3.org/1999/xhtml";
+const XHTML_VOCAB: &str = "http://www.w3.org/1999/xhtml/vocab#";
+const XML_LITERAL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral";
+
+/// Base IRI and resource bounds for one XML document.
+pub struct Config {
+    base: Iri<String>,
+    max_bytes: NonZeroUsize,
+    max_depth: NonZeroUsize,
+}
+
+impl Config {
+    pub const fn new(base: Iri<String>, max_bytes: NonZeroUsize, max_depth: NonZeroUsize) -> Self {
+        Self {
+            base,
+            max_bytes,
+            max_depth,
+        }
+    }
+}
+
+/// A terminal input, extraction, or sink failure.
+#[derive(Debug, thiserror::Error)]
+pub enum Error<E> {
+    #[error("XML parsing failed: {0}")]
+    Xml(#[from] quick_xml::Error),
+    #[error("document exceeds the {limit}-byte input budget")]
+    InputLimit { limit: usize },
+    #[error("document exceeds the {limit}-element depth budget")]
+    DepthLimit { limit: usize },
+    #[error("unsupported RDFa construct: {0}")]
+    Unsupported(&'static str),
+    #[error("invalid XML+RDFa input: {0}")]
+    Syntax(&'static str),
+    #[error("triple consumer rejected a statement")]
+    Sink(E),
+}
+
+#[derive(Default)]
+struct Attributes {
+    base: Option<String>,
+    language: Option<String>,
+    about: Option<String>,
+    prefix: Option<String>,
+    property: Option<String>,
+    content: Option<String>,
+    datatype: Option<String>,
+    namespaces: Vec<(String, String)>,
+}
+
+#[derive(Default)]
+struct Frame {
+    base: Option<Iri<String>>,
+    subject: Option<Iri<String>>,
+    language: Option<Option<LanguageTag>>,
+    prefixes: Vec<(String, String)>,
+}
+
+/// Read the supported XML+RDFa content-literal subset and await each triple.
+///
+/// The input byte bound also bounds XML token size. A bounded stack retains
+/// context changes only. The Tokio source may read ahead by one 8 KiB buffer.
+/// Errors stop parsing. Earlier triples already accepted by the sink remain.
+pub async fn read_xml<R, F, E>(source: R, config: &Config, mut sink: F) -> Result<(), Error<E>>
+where
+    R: AsyncRead + Unpin,
+    F: AsyncFnMut(Triple) -> Result<(), E>,
+{
+    let limit = config.max_bytes.get();
+    let source = source.take((limit as u64).saturating_add(1));
+    let mut reader = NsReader::from_reader(BufReader::with_capacity(READ_AHEAD, source));
+    reader.config_mut().expand_empty_elements = true;
+    reader.config_mut().check_comments = true;
+    let mut frames = Vec::new();
+    let mut buffer = Vec::new();
+    let mut root_seen = false;
+    let mut declaration_seen = false;
+    loop {
+        let event = reader.read_event_into_async(&mut buffer).await;
+        if reader.buffer_position() > limit as u64 || reader.get_ref().get_ref().limit() == 0 {
+            return Err(Error::InputLimit { limit });
+        }
+        match event? {
+            Event::Start(element) => {
+                if frames.is_empty() && root_seen {
+                    return Err(Error::Syntax("multiple document elements"));
+                }
+                if frames.len() == config.max_depth.get() {
+                    return Err(Error::DepthLimit {
+                        limit: config.max_depth.get(),
+                    });
+                }
+                let resolver = reader.resolver();
+                if matches!(
+                    resolver.resolve_element(element.name()).0,
+                    ResolveResult::Unknown(_)
+                ) {
+                    return Err(Error::Syntax("unbound element prefix"));
+                }
+                let attrs = attributes(resolver, &element)?;
+                let frame = frame(&frames, &attrs, config)?;
+                frames.push(frame);
+                root_seen = true;
+                if let Some(properties) = attrs.property.as_deref() {
+                    let content = attrs
+                        .content
+                        .ok_or(Error::Unsupported("property without content"))?;
+                    let literal = literal(content, attrs.datatype.as_deref(), &frames)?;
+                    let subject = frames
+                        .iter()
+                        .rev()
+                        .find_map(|f| f.subject.as_ref())
+                        .unwrap_or(&config.base);
+                    for predicate in tokens(properties) {
+                        let predicate = property_iri(predicate, &frames)?;
+                        sink(Triple::new(
+                            Subject::Iri(subject.clone()),
+                            predicate,
+                            Term::Literal(literal.clone()),
+                        ))
+                        .await
+                        .map_err(Error::Sink)?;
+                    }
+                }
+            }
+            Event::End(_) => {
+                if frames.pop().is_none() {
+                    return Err(Error::Syntax("unexpected closing element"));
+                }
+            }
+            Event::Text(text) => {
+                check_xml(text.as_ref())?;
+                if frames.is_empty() && !text.as_ref().bytes().all(xml_space) {
+                    return Err(Error::Syntax("text outside document element"));
+                }
+            }
+            Event::CData(text) => {
+                check_xml(text.as_ref())?;
+                if frames.is_empty() {
+                    return Err(Error::Syntax("CDATA outside document element"));
+                }
+            }
+            Event::GeneralRef(reference) => {
+                if frames.is_empty() {
+                    return Err(Error::Syntax("entity outside document element"));
+                }
+                match reference.resolve_char_ref()? {
+                    Some(c) if xml_char(c) => (),
+                    Some(_) => return Err(Error::Syntax("invalid XML character reference")),
+                    None if matches!(reference.as_ref(), "amp" | "lt" | "gt" | "apos" | "quot") => {
+                    }
+                    None => return Err(Error::Unsupported("custom XML entity")),
+                }
+            }
+            Event::Decl(declaration) if !root_seen && !declaration_seen => {
+                if declaration.version()?.as_ref() != "1.0"
+                    || declaration
+                        .encoding()
+                        .transpose()
+                        .map_err(|_| Error::Syntax("invalid XML encoding declaration"))?
+                        .is_some_and(|encoding| !encoding.eq_ignore_ascii_case("UTF-8"))
+                {
+                    return Err(Error::Unsupported("only UTF-8 XML 1.0"));
+                }
+                declaration_seen = true;
+            }
+            Event::Comment(text) => check_xml(text.as_ref())?,
+            Event::PI(text) => check_xml(text.as_ref())?,
+            Event::DocType(_) => return Err(Error::Unsupported("DTD")),
+            Event::Decl(_) | Event::Empty(_) => return Err(Error::Syntax("unexpected XML event")),
+            Event::Eof if root_seen && frames.is_empty() => return Ok(()),
+            Event::Eof => return Err(Error::Syntax("missing or incomplete document element")),
+        }
+        buffer.clear();
+    }
+}
+
+fn attributes<E>(
+    resolver: &NamespaceResolver,
+    element: &BytesStart<'_>,
+) -> Result<Attributes, Error<E>> {
+    let mut attrs = Attributes::default();
+    for attribute in element.attributes() {
+        let attribute = attribute.map_err(|_| Error::Syntax("invalid XML attribute"))?;
+        let value = attribute.normalized_value(XmlVersion::Explicit1_0)?;
+        check_xml(&value)?;
+        if let Some(binding) = attribute.key.as_namespace_binding() {
+            if let quick_xml::name::PrefixDeclaration::Named(prefix) = binding
+                && prefix != "_"
+            {
+                if attribute.value.contains('&') {
+                    return Err(Error::Unsupported("escaped namespace IRI"));
+                }
+                Iri::parse(value.as_ref()).map_err(|_| Error::Syntax("invalid namespace IRI"))?;
+                attrs
+                    .namespaces
+                    .push((prefix.to_ascii_lowercase(), value.into_owned()));
+            }
+            continue;
+        }
+        let (namespace, local) = resolver.resolve_attribute(attribute.key);
+        let destination = match namespace {
+            ResolveResult::Unknown(_) => return Err(Error::Syntax("unbound attribute prefix")),
+            ResolveResult::Bound(namespace) if namespace.0 == XML => match local.as_ref() {
+                "base" => &mut attrs.base,
+                "lang" => &mut attrs.language,
+                _ => continue,
+            },
+            ResolveResult::Bound(namespace) if namespace.0 != XHTML => continue,
+            _ => match local.as_ref() {
+                "about" => &mut attrs.about,
+                "prefix" => &mut attrs.prefix,
+                "property" => &mut attrs.property,
+                "content" => &mut attrs.content,
+                "datatype" => &mut attrs.datatype,
+                "rel" => return Err(Error::Unsupported("rel")),
+                "rev" => return Err(Error::Unsupported("rev")),
+                "typeof" => return Err(Error::Unsupported("typeof")),
+                "vocab" => return Err(Error::Unsupported("vocab")),
+                "inlist" => return Err(Error::Unsupported("inlist")),
+                "resource" => return Err(Error::Unsupported("resource")),
+                "href" => return Err(Error::Unsupported("href")),
+                "src" => return Err(Error::Unsupported("src")),
+                _ => continue,
+            },
+        };
+        if destination.replace(value.into_owned()).is_some() {
+            return Err(Error::Syntax("duplicate RDFa attribute"));
+        }
+    }
+    Ok(attrs)
+}
+
+fn frame<E>(parents: &[Frame], attrs: &Attributes, config: &Config) -> Result<Frame, Error<E>> {
+    let inherited_base = parents
+        .iter()
+        .rev()
+        .find_map(|frame| frame.base.as_ref())
+        .unwrap_or(&config.base);
+    let base = attrs
+        .base
+        .as_deref()
+        .map(|value| resolve(value, inherited_base))
+        .transpose()?;
+    let active_base = base.as_ref().unwrap_or(inherited_base);
+    let mut frame = Frame {
+        language: attrs
+            .language
+            .as_ref()
+            .map(|tag| {
+                if tag.is_empty() {
+                    Ok(None)
+                } else {
+                    LanguageTag::try_new(tag.clone())
+                        .map(Some)
+                        .map_err(|_| Error::Syntax("invalid xml:lang"))
+                }
+            })
+            .transpose()?,
+        prefixes: attrs.namespaces.clone(),
+        ..Frame::default()
+    };
+    if let Some(prefixes) = attrs.prefix.as_deref() {
+        let mut pairs = tokens(prefixes);
+        while let Some(prefix) = pairs.next() {
+            let name = prefix
+                .strip_suffix(':')
+                .filter(|name| ascii_ncname(name))
+                .ok_or(Error::Syntax("invalid RDFa prefix name"))?;
+            let iri = pairs
+                .next()
+                .ok_or(Error::Syntax("missing RDFa prefix IRI"))?;
+            if name != "_" {
+                Iri::parse(iri).map_err(|_| Error::Unsupported("relative RDFa prefix IRI"))?;
+                frame
+                    .prefixes
+                    .push((name.to_ascii_lowercase(), iri.to_owned()));
+            }
+        }
+    }
+    frame.subject = match attrs.about.as_deref() {
+        Some(value) => {
+            let identifier = value.trim_matches(|c: char| c.is_ascii() && xml_space(c as u8));
+            if identifier.starts_with("_:") || identifier.starts_with('[') {
+                return Err(Error::Unsupported("blank-node or safe-CURIE subject"));
+            }
+            Some(
+                match expanded(
+                    identifier,
+                    std::iter::once(&frame).chain(parents.iter().rev()),
+                ) {
+                    Some(value) => parse_iri(value)?,
+                    None => resolve(identifier, active_base)?,
+                },
+            )
+        }
+        None if parents.is_empty() => Some(resolve("", active_base)?),
+        None => None,
+    };
+    frame.base = base;
+    Ok(frame)
+}
+
+fn literal<E>(
+    content: String,
+    datatype: Option<&str>,
+    frames: &[Frame],
+) -> Result<Literal, Error<E>> {
+    if let Some(datatype) = datatype.filter(|value| !value.is_empty()) {
+        let iri = property_iri(datatype, frames)?;
+        if iri.as_str() == XML_LITERAL {
+            return Err(Error::Unsupported("XML literal"));
+        }
+        return Literal::typed(content, iri).map_err(|_| Error::Syntax("invalid literal metadata"));
+    }
+    let language = frames
+        .iter()
+        .rev()
+        .find_map(|frame| frame.language.as_ref());
+    Ok(match language {
+        Some(Some(tag)) => Literal::language_tagged(content, tag.clone()),
+        _ => Literal::string(content),
+    })
+}
+
+fn property_iri<E>(token: &str, frames: &[Frame]) -> Result<Iri<String>, Error<E>> {
+    if token.starts_with("_:") || token.starts_with('[') {
+        return Err(Error::Unsupported(
+            "blank-node or safe-CURIE predicate or datatype",
+        ));
+    }
+    let value = expanded(token, frames.iter().rev())
+        .or_else(|| initial_context::term(token).map(str::to_owned))
+        .unwrap_or_else(|| token.to_owned());
+    parse_iri(value)
+}
+
+fn expanded<'a>(token: &str, frames: impl Iterator<Item = &'a Frame>) -> Option<String> {
+    let (prefix, reference) = token.split_once(':')?;
+    if reference.starts_with("//") {
+        return None;
+    }
+    let namespace = if prefix.is_empty() {
+        XHTML_VOCAB
+    } else {
+        frames
+            .flat_map(|frame| frame.prefixes.iter().rev())
+            .find_map(|(key, value)| key.eq_ignore_ascii_case(prefix).then_some(value.as_str()))
+            .or_else(|| initial_context::prefix(prefix))?
+    };
+    Some(format!("{namespace}{reference}"))
+}
+
+fn parse_iri<E>(value: String) -> Result<Iri<String>, Error<E>> {
+    Iri::parse_owned(value).map_err(|_| Error::Syntax("invalid RDF IRI"))
+}
+
+fn resolve<E>(reference: &str, base: &Iri<String>) -> Result<Iri<String>, Error<E>> {
+    IriRef::parse(reference)
+        .map_err(|_| Error::Syntax("invalid IRI reference"))?
+        .resolve_against(base)
+        .map_err(|_| Error::Syntax("invalid relative IRI"))
+}
+
+fn tokens(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| c.is_ascii() && xml_space(c as u8))
+        .filter(|token| !token.is_empty())
+}
+
+fn xml_space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\r' | b'\n' | b'\t')
+}
+
+fn ascii_ncname(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes
+        .next()
+        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+fn xml_char(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')
+}
+
+fn check_xml<E>(text: &str) -> Result<(), Error<E>> {
+    if text.chars().all(xml_char) {
+        Ok(())
+    } else {
+        Err(Error::Syntax("invalid XML character"))
+    }
+}
