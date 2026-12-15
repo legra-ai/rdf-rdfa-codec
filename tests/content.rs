@@ -92,21 +92,76 @@ async fn stalled_sink_stops_reads_at_the_input_buffer() {
     use std::pin::pin;
     use std::task::Poll;
 
-    let mut xml = br#"<doc property="license" content="record">"#.to_vec();
-    xml.resize(20_000, b' ');
-    xml.extend_from_slice(b"</doc>");
-    let mut source = xml.as_slice();
-    let options = config(32_000, 16);
-    {
-        let mut read = pin!(read_xml(&mut source, &options, async |_| {
-            pending::<Result<(), Infallible>>().await
-        }));
-        std::future::poll_fn(|cx| {
-            assert!(read.as_mut().poll(cx).is_pending());
-            assert!(read.as_mut().poll(cx).is_pending());
-            Poll::Ready(())
-        })
-        .await;
+    for first_property in [
+        br#"<doc><entry property="license" content="record"/>"#.as_slice(),
+        br#"<doc><entry property="license">record</entry>"#.as_slice(),
+    ] {
+        let mut xml = first_property.to_vec();
+        xml.resize(20_000, b' ');
+        xml.extend_from_slice(b"</doc>");
+        let mut source = xml.as_slice();
+        let options = config(32_000, 16);
+        {
+            let mut read = pin!(read_xml(&mut source, &options, async |_| {
+                pending::<Result<(), Infallible>>().await
+            }));
+            std::future::poll_fn(|cx| {
+                assert!(read.as_mut().poll(cx).is_pending());
+                assert!(read.as_mut().poll(cx).is_pending());
+                Poll::Ready(())
+            })
+            .await;
+        }
+        assert_eq!(xml.len() - source.len(), 8192);
     }
-    assert_eq!(xml.len() - source.len(), 8192);
+}
+
+#[tokio::test]
+async fn descendant_text_is_shared_by_overlapping_properties_without_scope_leaks() {
+    let xml = concat!(
+        r#"<doc about="urn:outer" prefix="ex: urn:ex:" xml:lang="en">"#,
+        r#"<entry property="ex:outer">A&amp;<![CDATA[B]]>"#,
+        "\r\n",
+        r#"<child about="urn:inner" property="ex:inner" xml:lang="fr">C&#x44;</child>"#,
+        r#"<!-- ignored --><?note ignored?><child property="ex:explicit" content="supplied">E</child>F</entry>"#,
+        r#"<entry property="ex:count" datatype="xsd:integer"><part>12</part></entry></doc>"#,
+    );
+    let mut triples = Vec::new();
+    read_xml(xml.as_bytes(), &config(4096, 16), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 4);
+    let outer = &triples[2];
+    assert_eq!(outer.predicate().as_str(), "urn:ex:outer");
+    assert_eq!(
+        outer.subject(),
+        &Subject::Iri(Iri::parse_owned("urn:outer".into()).unwrap())
+    );
+    let en = LanguageTag::try_new("en".to_owned()).unwrap();
+    assert_eq!(
+        outer.object(),
+        &Term::Literal(Literal::language_tagged("A&B\nCDEF", en))
+    );
+    let inner = &triples[0];
+    assert_eq!(inner.predicate().as_str(), "urn:ex:inner");
+    assert_eq!(
+        inner.subject(),
+        &Subject::Iri(Iri::parse_owned("urn:inner".into()).unwrap())
+    );
+    let fr = LanguageTag::try_new("fr".to_owned()).unwrap();
+    assert_eq!(
+        inner.object(),
+        &Term::Literal(Literal::language_tagged("CD", fr))
+    );
+    let Term::Literal(count) = triples[3].object() else {
+        panic!("expected typed literal");
+    };
+    assert_eq!(count.lexical(), "12");
+    assert_eq!(
+        count.metadata().datatype().as_str(),
+        "http://www.w3.org/2001/XMLSchema#integer"
+    );
 }
