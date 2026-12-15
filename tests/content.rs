@@ -165,3 +165,50 @@ async fn descendant_text_is_shared_by_overlapping_properties_without_scope_leaks
         "http://www.w3.org/2001/XMLSchema#integer"
     );
 }
+
+#[tokio::test]
+async fn named_type_statements_share_the_about_subject_with_its_properties() {
+    let xml = br#"<doc about="parent" prefix="ex: urn:class:" xml:base="people/" typeof="foaf:Person ex:Customer">
+        <child property="foaf:name">Tess</child>
+        <child about="child" typeof="ex:Person" property="foaf:name" content="Lee"/>
+    </doc>"#;
+    let mut result = Vec::new();
+    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+        result.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(result.len(), 5);
+    let parent =
+        Subject::Iri(Iri::parse_owned("https://example.org/people/parent".into()).unwrap());
+    let child = Subject::Iri(Iri::parse_owned("https://example.org/people/child".into()).unwrap());
+    let rdf_type = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+    for (index, expected, subject) in [
+        (0, "http://xmlns.com/foaf/0.1/Person", &parent),
+        (1, "urn:class:Customer", &parent),
+        (3, "urn:class:Person", &child),
+    ] {
+        assert_eq!(result[index].subject(), subject);
+        assert_eq!(result[index].predicate().as_str(), rdf_type);
+        assert_eq!(
+            result[index].object(),
+            &Term::Iri(Iri::parse_owned(expected.into()).unwrap())
+        );
+    }
+    assert_eq!(result[2].subject(), &parent);
+    assert_eq!(result[4].subject(), &child);
+}
+
+#[tokio::test]
+async fn refuses_an_implicit_typed_resource_before_emitting_other_statements() {
+    let xml = br#"<doc about="urn:parent"><child typeof="foaf:Person" property="foaf:name" content="Lee"/></doc>"#;
+    let result = read_xml(xml.as_slice(), &config(4096, 16), async |_| {
+        Err("unexpected triple")
+    })
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::Unsupported("typeof without about"))
+    ));
+}

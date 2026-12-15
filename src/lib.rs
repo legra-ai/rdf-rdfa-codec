@@ -1,4 +1,4 @@
-//! Bounded asynchronous extraction of RDFa literals from XML.
+//! Bounded asynchronous extraction of RDFa literals and named types from XML.
 
 use std::num::NonZeroUsize;
 
@@ -15,6 +15,7 @@ const READ_AHEAD: usize = 8192;
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
 const XHTML: &str = "http://www.w3.org/1999/xhtml";
 const XHTML_VOCAB: &str = "http://www.w3.org/1999/xhtml/vocab#";
+const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const XML_LITERAL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral";
 
 /// Base IRI and resource bounds for one XML document.
@@ -60,6 +61,7 @@ struct Attributes {
     property: Option<String>,
     content: Option<String>,
     datatype: Option<String>,
+    types: Option<String>,
     namespaces: Vec<(String, String)>,
 }
 
@@ -78,7 +80,7 @@ struct PendingLiteral {
     text_start: usize,
 }
 
-/// Read the supported XML+RDFa literal subset and await each triple.
+/// Read the supported XML+RDFa subset and await each triple.
 ///
 /// The input byte bound also bounds XML token size. A bounded stack retains
 /// context changes. Open literal properties share one text buffer bounded by
@@ -125,17 +127,9 @@ where
                 let attrs = attributes(resolver, &element)?;
                 let mut frame = frame(&frames, &attrs, config)?;
                 root_seen = true;
-                match (attrs.property, attrs.content) {
+                let explicit_literal = match (attrs.property, attrs.content) {
                     (Some(properties), Some(content)) => {
-                        frames.push(frame);
-                        emit_literals(
-                            &frames,
-                            &properties,
-                            attrs.datatype.as_deref(),
-                            content,
-                            &mut sink,
-                        )
-                        .await?;
+                        Some((properties, attrs.datatype, content))
                     }
                     (Some(properties), None) => {
                         frame.pending = Some(PendingLiteral {
@@ -144,9 +138,38 @@ where
                             text_start: text.len(),
                         });
                         pending_literals += 1;
-                        frames.push(frame);
+                        None
                     }
-                    (None, _) => frames.push(frame),
+                    (None, _) => None,
+                };
+                frames.push(frame);
+                if let Some(types) = attrs.types {
+                    let subject = frames
+                        .last()
+                        .and_then(|frame| frame.subject.as_ref())
+                        .filter(|_| attrs.about.is_some())
+                        .ok_or(Error::Unsupported("typeof without about"))?;
+                    let rdf_type = parse_iri(RDF_TYPE.to_owned())?;
+                    for class in tokens(&types) {
+                        let class = property_iri(class, &frames)?;
+                        sink(Triple::new(
+                            Subject::Iri(subject.clone()),
+                            rdf_type.clone(),
+                            Term::Iri(class),
+                        ))
+                        .await
+                        .map_err(Error::Sink)?;
+                    }
+                }
+                if let Some((properties, datatype, content)) = explicit_literal {
+                    emit_literals(
+                        &frames,
+                        &properties,
+                        datatype.as_deref(),
+                        content,
+                        &mut sink,
+                    )
+                    .await?;
                 }
             }
             Event::End(_) => {
@@ -270,7 +293,7 @@ fn attributes<E>(
                 "datatype" => &mut attrs.datatype,
                 "rel" => return Err(Error::Unsupported("rel")),
                 "rev" => return Err(Error::Unsupported("rev")),
-                "typeof" => return Err(Error::Unsupported("typeof")),
+                "typeof" => &mut attrs.types,
                 "vocab" => return Err(Error::Unsupported("vocab")),
                 "inlist" => return Err(Error::Unsupported("inlist")),
                 "resource" => return Err(Error::Unsupported("resource")),
