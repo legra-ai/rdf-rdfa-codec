@@ -1,4 +1,4 @@
-//! Bounded asynchronous extraction of RDFa content literals from XML.
+//! Bounded asynchronous extraction of RDFa literals from XML.
 
 use std::num::NonZeroUsize;
 
@@ -69,12 +69,20 @@ struct Frame {
     subject: Option<Iri<String>>,
     language: Option<Option<LanguageTag>>,
     prefixes: Vec<(String, String)>,
+    pending: Option<PendingLiteral>,
 }
 
-/// Read the supported XML+RDFa content-literal subset and await each triple.
+struct PendingLiteral {
+    properties: String,
+    datatype: Option<String>,
+    text_start: usize,
+}
+
+/// Read the supported XML+RDFa literal subset and await each triple.
 ///
 /// The input byte bound also bounds XML token size. A bounded stack retains
-/// context changes only. The Tokio source may read ahead by one 8 KiB buffer.
+/// context changes. Open literal properties share one text buffer bounded by
+/// the input byte budget. The source may read ahead by one 8 KiB buffer.
 /// Errors stop parsing. Earlier triples already accepted by the sink remain.
 pub async fn read_xml<R, F, E>(source: R, config: &Config, mut sink: F) -> Result<(), Error<E>>
 where
@@ -88,6 +96,8 @@ where
     reader.config_mut().check_comments = true;
     let mut frames = Vec::new();
     let mut buffer = Vec::new();
+    let mut text = String::new();
+    let mut pending_literals = 0_usize;
     let mut root_seen = false;
     let mut declaration_seen = false;
     loop {
@@ -113,58 +123,88 @@ where
                     return Err(Error::Syntax("unbound element prefix"));
                 }
                 let attrs = attributes(resolver, &element)?;
-                let frame = frame(&frames, &attrs, config)?;
-                frames.push(frame);
+                let mut frame = frame(&frames, &attrs, config)?;
                 root_seen = true;
-                if let Some(properties) = attrs.property.as_deref() {
-                    let content = attrs
-                        .content
-                        .ok_or(Error::Unsupported("property without content"))?;
-                    let literal = literal(content, attrs.datatype.as_deref(), &frames)?;
-                    let subject = frames
-                        .iter()
-                        .rev()
-                        .find_map(|f| f.subject.as_ref())
-                        .unwrap_or(&config.base);
-                    for predicate in tokens(properties) {
-                        let predicate = property_iri(predicate, &frames)?;
-                        sink(Triple::new(
-                            Subject::Iri(subject.clone()),
-                            predicate,
-                            Term::Literal(literal.clone()),
-                        ))
-                        .await
-                        .map_err(Error::Sink)?;
+                match (attrs.property, attrs.content) {
+                    (Some(properties), Some(content)) => {
+                        frames.push(frame);
+                        emit_literals(
+                            &frames,
+                            &properties,
+                            attrs.datatype.as_deref(),
+                            content,
+                            &mut sink,
+                        )
+                        .await?;
                     }
+                    (Some(properties), None) => {
+                        frame.pending = Some(PendingLiteral {
+                            properties,
+                            datatype: attrs.datatype,
+                            text_start: text.len(),
+                        });
+                        pending_literals += 1;
+                        frames.push(frame);
+                    }
+                    (None, _) => frames.push(frame),
                 }
             }
             Event::End(_) => {
-                if frames.pop().is_none() {
-                    return Err(Error::Syntax("unexpected closing element"));
+                let frame = frames
+                    .last_mut()
+                    .ok_or(Error::Syntax("unexpected closing element"))?;
+                if let Some(pending) = frame.pending.take() {
+                    emit_literals(
+                        &frames,
+                        &pending.properties,
+                        pending.datatype.as_deref(),
+                        text[pending.text_start..].to_owned(),
+                        &mut sink,
+                    )
+                    .await?;
+                    pending_literals -= 1;
+                    if pending_literals == 0 {
+                        text.clear();
+                    }
                 }
+                frames.pop();
             }
-            Event::Text(text) => {
-                check_xml(text.as_ref())?;
-                if frames.is_empty() && !text.as_ref().bytes().all(xml_space) {
+            Event::Text(value) => {
+                check_xml(value.as_ref())?;
+                if frames.is_empty() && !value.as_ref().bytes().all(xml_space) {
                     return Err(Error::Syntax("text outside document element"));
                 }
+                if pending_literals > 0 {
+                    text.push_str(&value.xml10_content());
+                }
             }
-            Event::CData(text) => {
-                check_xml(text.as_ref())?;
+            Event::CData(value) => {
+                check_xml(value.as_ref())?;
                 if frames.is_empty() {
                     return Err(Error::Syntax("CDATA outside document element"));
+                }
+                if pending_literals > 0 {
+                    text.push_str(&value.xml10_content());
                 }
             }
             Event::GeneralRef(reference) => {
                 if frames.is_empty() {
                     return Err(Error::Syntax("entity outside document element"));
                 }
-                match reference.resolve_char_ref()? {
-                    Some(c) if xml_char(c) => (),
+                let decoded = match reference.resolve_char_ref()? {
+                    Some(c) if xml_char(c) => c,
                     Some(_) => return Err(Error::Syntax("invalid XML character reference")),
-                    None if matches!(reference.as_ref(), "amp" | "lt" | "gt" | "apos" | "quot") => {
-                    }
-                    None => return Err(Error::Unsupported("custom XML entity")),
+                    None => match reference.as_ref() {
+                        "amp" => '&',
+                        "lt" => '<',
+                        "gt" => '>',
+                        "apos" => '\'',
+                        "quot" => '"',
+                        _ => return Err(Error::Unsupported("custom XML entity")),
+                    },
+                };
+                if pending_literals > 0 {
+                    text.push(decoded);
                 }
             }
             Event::Decl(declaration) if !root_seen && !declaration_seen => {
@@ -314,6 +354,35 @@ fn frame<E>(parents: &[Frame], attrs: &Attributes, config: &Config) -> Result<Fr
     };
     frame.base = base;
     Ok(frame)
+}
+
+async fn emit_literals<F, E>(
+    frames: &[Frame],
+    properties: &str,
+    datatype: Option<&str>,
+    content: String,
+    sink: &mut F,
+) -> Result<(), Error<E>>
+where
+    F: AsyncFnMut(Triple) -> Result<(), E>,
+{
+    let literal = literal(content, datatype, frames)?;
+    let subject = frames
+        .iter()
+        .rev()
+        .find_map(|frame| frame.subject.as_ref())
+        .expect("document frame establishes an RDFa subject");
+    for predicate in tokens(properties) {
+        let predicate = property_iri(predicate, frames)?;
+        sink(Triple::new(
+            Subject::Iri(subject.clone()),
+            predicate,
+            Term::Literal(literal.clone()),
+        ))
+        .await
+        .map_err(Error::Sink)?;
+    }
+    Ok(())
 }
 
 fn literal<E>(
