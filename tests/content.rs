@@ -71,10 +71,12 @@ async fn resolves_scoped_properties_subjects_and_literal_metadata() {
 #[tokio::test]
 async fn refuses_unsupported_graph_construction_and_bounds_input() {
     let sink = async |_: Triple| Ok::<_, Infallible>(());
-    let xml = br#"<doc rel="license" href="license"/>"#;
+    let xml = br#"<doc rel="license"/>"#;
     assert!(matches!(
         read_xml(xml.as_slice(), &config(4096, 16), sink).await,
-        Err(Error::Unsupported("rel"))
+        Err(Error::Unsupported(
+            "relationship without about and resource"
+        ))
     ));
     assert!(matches!(
         read_xml(xml.as_slice(), &config(4, 16), sink).await,
@@ -210,5 +212,52 @@ async fn refuses_an_implicit_typed_resource_before_emitting_other_statements() {
     assert!(matches!(
         result,
         Err(Error::Unsupported("typeof without about"))
+    ));
+}
+
+#[tokio::test]
+async fn named_relations_switch_descendant_subject_and_restore_the_parent_scope() {
+    let xml = br#"<doc about="urn:parent" prefix="ex: urn:pred:">
+      <link about="urn:source" resource="target" xml:base="links/" rel="ex:knows" rev="ex:knownBy" property="ex:label" content="named">
+        <wrap><label property="ex:name">Target</label></wrap>
+      </link>
+      <label property="ex:name">Parent</label>
+    </doc>"#;
+    let mut triples = Vec::new();
+    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 5);
+    let source = Iri::parse_owned("urn:source".into()).unwrap();
+    let target = Iri::parse_owned("https://example.org/links/target".into()).unwrap();
+    assert_eq!(triples[0].predicate().as_str(), "urn:pred:knows");
+    assert_eq!(triples[0].subject(), &Subject::Iri(source.clone()));
+    assert_eq!(triples[0].object(), &Term::Iri(target.clone()));
+    assert_eq!(triples[1].predicate().as_str(), "urn:pred:knownBy");
+    assert_eq!(triples[1].subject(), &Subject::Iri(target.clone()));
+    assert_eq!(triples[1].object(), &Term::Iri(source.clone()));
+    assert_eq!(triples[2].subject(), &Subject::Iri(source));
+    assert_eq!(triples[3].subject(), &Subject::Iri(target));
+    assert_eq!(
+        triples[4].subject(),
+        &Subject::Iri(Iri::parse_owned("urn:parent".into()).unwrap())
+    );
+}
+
+#[tokio::test]
+async fn incomplete_relations_are_refused_before_any_type_statements() {
+    let xml = br#"<doc about="urn:parent" typeof="foaf:Person" rel="foaf:knows"/>"#;
+    let result = read_xml(xml.as_slice(), &config(4096, 16), async |_| {
+        Err("unexpected triple")
+    })
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::Unsupported(
+            "relationship without about and resource"
+        ))
     ));
 }
