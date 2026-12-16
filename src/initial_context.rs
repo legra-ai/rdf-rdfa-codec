@@ -1,5 +1,5 @@
 //! Fixed RDFa Core initial context, W3C 2020-05-09.
-//! https://www.w3.org/2011/rdfa-context/rdfa-1.1
+//! <https://www.w3.org/2011/rdfa-context/rdfa-1.1>
 
 use crate::host::Host;
 
