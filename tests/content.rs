@@ -798,3 +798,41 @@ async fn escaped_reserved_namespace_cannot_be_bound_to_another_prefix() {
         Err(Error::Syntax("invalid reserved XML namespace binding"))
     ));
 }
+
+#[tokio::test]
+async fn unbound_terms_do_not_suppress_resolved_tokens_after_vocab_reset() {
+    let xml = br#"<doc about="urn:subject" vocab="urn:outer:" xml:lang="en">
+        <entry about="urn:subject" vocab="" typeof="unknown foaf:Person" property="unknown dc:title"
+            datatype="unknown" content="Title"/>
+        <entry vocab="" rel="unknown dc:relation" rev="unknown dc:source" href="urn:target"/>
+        <entry property="unknown" content="Outer vocabulary"/>
+    </doc>"#;
+    let mut triples = Vec::new();
+    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        triples
+            .iter()
+            .map(|t| t.predicate().as_str())
+            .collect::<Vec<_>>(),
+        [
+            "http://www.w3.org/ns/rdfa#usesVocabulary",
+            "http://www.w3.org/1999/02/22-rdf-syntax-ns#type",
+            "http://purl.org/dc/terms/title",
+            "http://purl.org/dc/terms/relation",
+            "http://purl.org/dc/terms/source",
+            "urn:outer:unknown",
+        ]
+    );
+    assert_eq!(
+        triples[2].object(),
+        &Term::Literal(Literal::language_tagged(
+            "Title",
+            LanguageTag::try_new("en".to_owned()).unwrap()
+        ))
+    );
+}
