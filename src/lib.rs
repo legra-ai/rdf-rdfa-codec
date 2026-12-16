@@ -203,7 +203,9 @@ where
                     .ok_or(Error::Unsupported("typeof without about"))?;
                     let rdf_type = parse_iri(RDF_TYPE.to_owned())?;
                     for class in tokens(&types) {
-                        let class = property_iri(class, &frames)?;
+                        let Some(class) = term_or_iri(class, &frames)? else {
+                            continue;
+                        };
                         sink(Triple::new(
                             subject.clone(),
                             rdf_type.clone(),
@@ -636,7 +638,9 @@ where
 {
     for (source, predicates, target) in [(subject, rel, resource), (resource, rev, subject)] {
         for predicate in predicates.into_iter().flat_map(tokens) {
-            let predicate = property_iri(predicate, context)?;
+            let Some(predicate) = term_or_iri(predicate, context)? else {
+                continue;
+            };
             sink(Triple::new(
                 source.clone(),
                 predicate,
@@ -674,7 +678,9 @@ where
 {
     let subject = current_subject(frames);
     for predicate in tokens(properties) {
-        let predicate = property_iri(predicate, frames)?;
+        let Some(predicate) = term_or_iri(predicate, frames)? else {
+            continue;
+        };
         sink(Triple::new(subject.clone(), predicate, object.clone()))
             .await
             .map_err(Error::Sink)?;
@@ -687,8 +693,9 @@ fn literal<E>(
     datatype: Option<&str>,
     frames: &[Frame],
 ) -> Result<Literal, Error<E>> {
-    if let Some(datatype) = datatype.filter(|value| !value.is_empty()) {
-        let iri = property_iri(datatype, frames)?;
+    if let Some(datatype) = datatype.filter(|value| !value.is_empty())
+        && let Some(iri) = term_or_iri(datatype, frames)?
+    {
         if iri.as_str() == XML_LITERAL {
             return Err(Error::Unsupported("XML literal"));
         }
@@ -704,7 +711,7 @@ fn literal<E>(
     })
 }
 
-fn property_iri<E>(token: &str, frames: &[Frame]) -> Result<Iri<String>, Error<E>> {
+fn term_or_iri<E>(token: &str, frames: &[Frame]) -> Result<Option<Iri<String>>, Error<E>> {
     if token.starts_with("_:") || token.starts_with('[') {
         return Err(Error::Unsupported(
             "blank-node or safe-CURIE predicate or datatype",
@@ -715,14 +722,16 @@ fn property_iri<E>(token: &str, frames: &[Frame]) -> Result<Iri<String>, Error<E
         .next()
         .is_some_and(xsd_datatypes::Xml11Name::name_start)
         && characters.all(|ch| ch == '/' || xsd_datatypes::Xml11Name::name_char(ch))
-        && let Some(Some(vocabulary)) = frames.iter().rev().find_map(|frame| frame.vocab.as_ref())
     {
-        return parse_iri(format!("{vocabulary}{token}"));
+        if let Some(Some(vocabulary)) = frames.iter().rev().find_map(|frame| frame.vocab.as_ref()) {
+            return parse_iri(format!("{vocabulary}{token}")).map(Some);
+        }
+        return initial_context::term(token)
+            .map(|iri| parse_iri(iri.to_owned()))
+            .transpose();
     }
-    let value = expanded(token, frames.iter().rev())
-        .or_else(|| initial_context::term(token).map(str::to_owned))
-        .unwrap_or_else(|| token.to_owned());
-    parse_iri(value)
+    let value = expanded(token, frames.iter().rev()).unwrap_or_else(|| token.to_owned());
+    parse_iri(value).map(Some)
 }
 
 fn expanded<'a>(token: &str, frames: impl Iterator<Item = &'a Frame>) -> Option<String> {

@@ -28,7 +28,8 @@ normalized before RDFa expansion and qualified-attribute dispatch. Missing scope
 The [RDFa Core initial context](https://www.w3.org/2011/rdfa-context/rdfa-1.1)
 is embedded. A scoped `vocab` expands unprefixed terms and emits a
 `rdfa:usesVocabulary` statement about the active XML base. An empty
-`vocab` resets the default mapping for its subtree. Parsing does not fetch
+`vocab` resets the default mapping for its subtree. An unbound term contributes
+no IRI, so it does not suppress other tokens in the same attribute. Parsing does not fetch
 external resources.
 
 The reader takes a Tokio `AsyncRead`, a document byte limit, a nesting
@@ -53,8 +54,8 @@ placeholder blank nodes require a document scope.
 This subset rejects vocabulary entailment and XML literals.
 HTML and XHTML host-language processing and RDFa 1.0 remain open.
 The [pinned XML+RDFa 1.1 qualification](tests/w3c/SOURCE.md) runs all 126
-applicable suite cases. The baseline records 105 matches, 20 unsupported
-inputs, and one parser failure. The tests exercise the RDFa Core literal and context rules
+applicable suite cases. The baseline records 106 matches and 20 unsupported
+inputs, with no parser failures or wrong ASK results. The tests exercise the RDFa Core literal and context rules
 through the public asynchronous reader.
 
 ## Standards and conformance targets

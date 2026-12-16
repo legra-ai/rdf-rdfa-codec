@@ -117,7 +117,7 @@
 0301	true	pass
 0302	true	pass
 0311	false	pass
-0318	true	syntax: invalid RDF IRI
+0318	true	pass
 0319	true	unsupported: resource without explicit property subject
 0320	true	pass
 0329	true	pass

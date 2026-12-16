@@ -24,12 +24,13 @@ Each row records the test ID, expected ASK value, and observed outcome.
 
 | Outcome | Cases |
 |---|---:|
-| Matching ASK | 105 |
+| Matching ASK | 106 |
 | Unsupported input | 20 |
-| Parser failure | 1 |
+| Parser failure | 0 |
 | Wrong ASK | 0 |
 
-The parser failure is case `0318`. Unsupported inputs include
+Case `0318` now matches after a vocabulary reset on an unbound term.
+Unsupported inputs include
 resource-only subjects, unresolved safe CURIEs, and XML literals.
 No selected case requires an unsupported suite option at this revision.
 Separate HTML, XHTML, SVG, and RDFa 1.0 qualification remains open.
