@@ -6,7 +6,7 @@ use iri_rfc3987::{Iri, IriRef};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{NamespaceResolver, ResolveResult};
 use quick_xml::{NsReader, XmlVersion};
-use rdf_structural_model::{LanguageTag, Literal, Subject, Term, Triple};
+use rdf_structural_model::{BlankNodeId, LanguageTag, Literal, Subject, Term, Triple};
 use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
 
 mod initial_context;
@@ -23,6 +23,7 @@ pub struct Config {
     base: Iri<String>,
     max_bytes: NonZeroUsize,
     max_depth: NonZeroUsize,
+    blank_node_scope: Option<Iri<String>>,
 }
 
 impl Config {
@@ -31,7 +32,14 @@ impl Config {
             base,
             max_bytes,
             max_depth,
+            blank_node_scope: None,
         }
+    }
+    /// Assign a distinct scope to each independently imported document.
+    #[must_use]
+    pub fn with_blank_node_scope(mut self, scope: Iri<String>) -> Self {
+        self.blank_node_scope = Some(scope);
+        self
     }
 }
 
@@ -75,8 +83,8 @@ struct Attributes {
 struct Frame {
     vocab: Option<Option<Iri<String>>>,
     base: Option<Iri<String>>,
-    subject: Option<Iri<String>>,
-    resource: Option<Iri<String>>,
+    subject: Option<Subject>,
+    resource: Option<Subject>,
     language: Option<Option<LanguageTag>>,
     prefixes: Vec<(String, String)>,
     pending: Option<PendingLiteral>,
@@ -185,7 +193,7 @@ where
                     for class in tokens(&types) {
                         let class = property_iri(class, &frames)?;
                         sink(Triple::new(
-                            Subject::Iri(subject.clone()),
+                            subject.clone(),
                             rdf_type.clone(),
                             Term::Iri(class),
                         ))
@@ -202,9 +210,9 @@ where
                         for predicate in predicates.into_iter().flat_map(tokens) {
                             let predicate = property_iri(predicate, &frames)?;
                             sink(Triple::new(
-                                Subject::Iri(source.clone()),
+                                source.clone(),
                                 predicate,
-                                Term::Iri(target.clone()),
+                                resource_term(target.clone()),
                             ))
                             .await
                             .map_err(Error::Sink)?;
@@ -212,7 +220,7 @@ where
                     }
                 }
                 if let (Some(properties), Some(object)) = (property, property_object) {
-                    emit_property(&frames, &properties, Term::Iri(object), &mut sink).await?;
+                    emit_property(&frames, &properties, resource_term(object), &mut sink).await?;
                 }
                 if let Some((properties, datatype, content)) = explicit_literal {
                     emit_literals(
@@ -366,7 +374,7 @@ fn frame_and_property_object<E>(
     parents: &[Frame],
     attrs: &Attributes,
     config: &Config,
-) -> Result<(Frame, Option<Iri<String>>), Error<E>> {
+) -> Result<(Frame, Option<Subject>), Error<E>> {
     let inherited_base = parents
         .iter()
         .rev()
@@ -425,8 +433,8 @@ fn frame_and_property_object<E>(
         }
     }
     frame.subject = match attrs.about.as_deref() {
-        Some(value) => Some(named_resource(value, active_base, &frame, parents)?),
-        None if parents.is_empty() => Some(resolve("", active_base)?),
+        Some(value) => Some(resource(value, active_base, &frame, parents, config)?),
+        None if parents.is_empty() => Some(Subject::Iri(resolve("", active_base)?)),
         None => None,
     };
     let endpoint = attrs
@@ -437,9 +445,9 @@ fn frame_and_property_object<E>(
         .or_else(|| attrs.src.as_deref().map(|value| (value, false)));
     let resolve_endpoint = |(value, is_resource)| {
         if is_resource {
-            named_resource(value, active_base, &frame, parents)
+            resource(value, active_base, &frame, parents, config)
         } else {
-            resolve(value, active_base)
+            resolve(value, active_base).map(Subject::Iri)
         }
     };
     let mut property_object = None;
@@ -461,34 +469,55 @@ fn frame_and_property_object<E>(
     Ok((frame, property_object))
 }
 
-fn named_resource<E>(
+fn resource<E>(
     value: &str,
     base: &Iri<String>,
     frame: &Frame,
     parents: &[Frame],
-) -> Result<Iri<String>, Error<E>> {
+    config: &Config,
+) -> Result<Subject, Error<E>> {
     let identifier = value.trim_matches(|c: char| c.is_ascii() && xml_space(c as u8));
-    if let Some(curie) = identifier.strip_prefix('[') {
-        let curie = curie
+    let bracketed = identifier.starts_with('[');
+    let curie = if bracketed {
+        identifier[1..]
             .strip_suffix(']')
-            .ok_or(Error::Syntax("unclosed RDFa safe CURIE"))?;
-        let value = expanded(curie, std::iter::once(frame).chain(parents.iter().rev()))
-            .ok_or(Error::Unsupported("safe CURIE without a named expansion"))?;
-        return parse_iri(value);
+            .ok_or(Error::Syntax("unclosed RDFa safe CURIE"))?
+    } else {
+        identifier
+    };
+    if let Some(label) = curie.strip_prefix("_:") {
+        if label.is_empty() {
+            return Err(Error::Unsupported("empty blank-node CURIE reference"));
+        }
+        if label.starts_with("//") || IriRef::parse(label).is_err() {
+            return Err(Error::Syntax("invalid blank-node CURIE reference"));
+        }
+        let scope = config.blank_node_scope.as_ref().ok_or(Error::Unsupported(
+            "blank-node CURIE requires a document scope",
+        ))?;
+        return BlankNodeId::try_new(scope.clone(), label.to_owned())
+            .map(Subject::BlankNode)
+            .map_err(|_| Error::Syntax("invalid blank-node CURIE reference"));
     }
-    if identifier.starts_with("_:") {
-        return Err(Error::Unsupported("blank-node resource"));
-    }
-    match expanded(
-        identifier,
-        std::iter::once(frame).chain(parents.iter().rev()),
-    ) {
-        Some(value) => parse_iri(value),
-        None => resolve(identifier, base),
+    let iri = match expanded(curie, std::iter::once(frame).chain(parents.iter().rev())) {
+        Some(value) => parse_iri(value)?,
+        None if bracketed => {
+            return Err(Error::Unsupported("safe CURIE without a named expansion"));
+        }
+        None => resolve(identifier, base)?,
+    };
+    Ok(Subject::Iri(iri))
+}
+
+fn resource_term(resource: Subject) -> Term {
+    match resource {
+        Subject::Iri(iri) => Term::Iri(iri),
+        Subject::BlankNode(blank) => Term::BlankNode(blank),
+        Subject::Extension(never) => match never {},
     }
 }
 
-fn current_subject(frames: &[Frame]) -> &Iri<String> {
+fn current_subject(frames: &[Frame]) -> &Subject {
     let (current, parents) = frames
         .split_last()
         .expect("a statement belongs to an element");
@@ -530,13 +559,9 @@ where
     let subject = current_subject(frames);
     for predicate in tokens(properties) {
         let predicate = property_iri(predicate, frames)?;
-        sink(Triple::new(
-            Subject::Iri(subject.clone()),
-            predicate,
-            object.clone(),
-        ))
-        .await
-        .map_err(Error::Sink)?;
+        sink(Triple::new(subject.clone(), predicate, object.clone()))
+            .await
+            .map_err(Error::Sink)?;
     }
     Ok(())
 }

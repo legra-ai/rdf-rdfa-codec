@@ -467,3 +467,33 @@ async fn named_safe_curies_expand_in_about_and_resource() {
         &Term::Iri(Iri::parse_owned("https://example.org/target".into()).unwrap())
     );
 }
+
+#[tokio::test]
+async fn blank_curies_share_identity_only_inside_the_supplied_scope() {
+    let xml = br#"<doc about="[_:first]">
+      <entry rel="dc:relation" resource="_:second">
+        <label property="dc:title">Second</label>
+      </entry>
+      <entry about="_:second" property="dc:relation" resource="[_:first]"/>
+    </doc>"#;
+    for scope in ["urn:import:one", "urn:import:two"] {
+        let scope = Iri::parse_owned(scope.to_owned()).unwrap();
+        let config = config(4096, 16).with_blank_node_scope(scope.clone());
+        let mut triples = Vec::new();
+        read_xml(xml.as_slice(), &config, async |triple| {
+            triples.push(triple);
+            Ok::<_, Infallible>(())
+        })
+        .await
+        .unwrap();
+        let first =
+            rdf_structural_model::BlankNodeId::try_new(scope.clone(), "first".into()).unwrap();
+        let second = rdf_structural_model::BlankNodeId::try_new(scope, "second".into()).unwrap();
+        assert_eq!(triples.len(), 3);
+        assert_eq!(triples[0].subject(), &Subject::BlankNode(first.clone()));
+        assert_eq!(triples[0].object(), &Term::BlankNode(second.clone()));
+        assert_eq!(triples[1].subject(), &Subject::BlankNode(second.clone()));
+        assert_eq!(triples[2].subject(), &Subject::BlankNode(second));
+        assert_eq!(triples[2].object(), &Term::BlankNode(first));
+    }
+}
