@@ -23,7 +23,8 @@ Descendant properties of this form keep the subject. Named safe CURIEs such as
 `_:item` use the caller-assigned document scope from
 `Config::with_blank_node_scope`. Use a distinct scope for each independent
 document. The empty reference `_:` names one blank node in that document.
-Prefix declarations accept Unicode XML NCNames. Missing scopes and unresolved safe CURIEs return a terminal error.
+Prefix declarations accept Unicode XML NCNames. XML namespace bindings are
+normalized before RDFa expansion and qualified-attribute dispatch. Missing scopes and unresolved safe CURIEs return a terminal error.
 The [RDFa Core initial context](https://www.w3.org/2011/rdfa-context/rdfa-1.1)
 is embedded. A scoped `vocab` expands unprefixed terms and emits a
 `rdfa:usesVocabulary` statement about the active XML base. An empty

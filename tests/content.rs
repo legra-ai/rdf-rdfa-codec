@@ -738,3 +738,63 @@ async fn unicode_curie_prefixes_use_the_same_case_rules_as_ascii() {
         assert_eq!(triple.predicate().as_str(), expected);
     }
 }
+
+#[tokio::test]
+async fn namespace_references_are_normalized_before_curie_expansion() {
+    let xml = br#"<doc xmlns:ex="https://example.org/?a&amp;b=" about="urn:subject">
+        <entry property="ex:value" content="Value"/>
+    </doc>"#;
+    let mut triples = Vec::new();
+    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 1);
+    assert_eq!(
+        triples[0].predicate().as_str(),
+        "https://example.org/?a&b=value"
+    );
+}
+
+#[tokio::test]
+async fn namespace_references_are_normalized_before_qualified_attribute_dispatch() {
+    let xml = br#"<doc xmlns:h="http://www.w3.org/1999/xhtm&#108;" h:about="urn:subject">
+        <entry h:property="dc:title" h:content="Title"/>
+    </doc>"#;
+    let mut triples = Vec::new();
+    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 1);
+    assert_eq!(
+        triples[0].subject(),
+        &Subject::Iri(Iri::parse_owned("urn:subject".into()).unwrap())
+    );
+    assert_eq!(
+        triples[0].predicate().as_str(),
+        "http://purl.org/dc/terms/title"
+    );
+    assert_eq!(
+        triples[0].object(),
+        &Term::Literal(Literal::string("Title"))
+    );
+}
+
+#[tokio::test]
+async fn escaped_reserved_namespace_cannot_be_bound_to_another_prefix() {
+    let xml = br#"<doc xmlns:other="http://www.w3.org/XML/1998/namespac&#101;"
+        other:base="urn:wrong:" about="urn:subject"/>"#;
+    let result = read_xml(xml.as_slice(), &config(4096, 16), async |_| {
+        Err("unexpected triple")
+    })
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::Syntax("invalid reserved XML namespace binding"))
+    ));
+}
