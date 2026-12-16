@@ -74,9 +74,7 @@ async fn refuses_unsupported_graph_construction_and_bounds_input() {
     let xml = br#"<doc rel="license"/>"#;
     assert!(matches!(
         read_xml(xml.as_slice(), &config(4096, 16), sink).await,
-        Err(Error::Unsupported(
-            "relationship without about and resource"
-        ))
+        Err(Error::Unsupported("relationship without resource"))
     ));
     assert!(matches!(
         read_xml(xml.as_slice(), &config(4, 16), sink).await,
@@ -256,9 +254,7 @@ async fn incomplete_relations_are_refused_before_any_type_statements() {
     .await;
     assert!(matches!(
         result,
-        Err(Error::Unsupported(
-            "relationship without about and resource"
-        ))
+        Err(Error::Unsupported("relationship without resource"))
     ));
 }
 
@@ -421,4 +417,30 @@ async fn iri_property_uses_inherited_subject_without_about() {
         triples[0].object(),
         &Term::Iri(Iri::parse_owned("https://example.org/target".into()).unwrap())
     );
+}
+
+#[tokio::test]
+async fn named_relationships_use_the_inherited_parent_object() {
+    let xml = br#"<doc about="urn:root">
+        <a rel="dc:relation" resource="urn:first">
+            <b rev="dc:relation" href="urn:second"><c property="dc:title">Second</c></b>
+        </a>
+        <d property="dc:title">Root</d>
+    </doc>"#;
+    let mut triples = Vec::new();
+    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    let subject = |name: &str| Subject::Iri(Iri::parse_owned(name.to_owned()).unwrap());
+    let object = |name: &str| Term::Iri(Iri::parse_owned(name.to_owned()).unwrap());
+    assert_eq!(triples.len(), 4);
+    assert_eq!(triples[0].subject(), &subject("urn:root"));
+    assert_eq!(triples[0].object(), &object("urn:first"));
+    assert_eq!(triples[1].subject(), &subject("urn:second"));
+    assert_eq!(triples[1].object(), &object("urn:first"));
+    assert_eq!(triples[2].subject(), &subject("urn:second"));
+    assert_eq!(triples[3].subject(), &subject("urn:root"));
 }
