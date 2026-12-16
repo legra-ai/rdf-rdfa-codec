@@ -54,6 +54,7 @@ pub enum Error<E> {
 
 #[derive(Default)]
 struct Attributes {
+    vocab: Option<String>,
     base: Option<String>,
     language: Option<String>,
     about: Option<String>,
@@ -72,6 +73,7 @@ struct Attributes {
 
 #[derive(Default)]
 struct Frame {
+    vocab: Option<Option<Iri<String>>>,
     base: Option<Iri<String>>,
     subject: Option<Iri<String>>,
     resource: Option<Iri<String>>,
@@ -155,6 +157,24 @@ where
                     None
                 };
                 frames.push(frame);
+                if let Some(vocabulary) = frames
+                    .last()
+                    .and_then(|frame| frame.vocab.as_ref())
+                    .and_then(Option::as_ref)
+                {
+                    let base = frames
+                        .iter()
+                        .rev()
+                        .find_map(|frame| frame.base.as_ref())
+                        .unwrap_or(&config.base);
+                    sink(Triple::new(
+                        Subject::Iri(base.clone()),
+                        parse_iri("http://www.w3.org/ns/rdfa#usesVocabulary".to_owned())?,
+                        Term::Iri(vocabulary.clone()),
+                    ))
+                    .await
+                    .map_err(Error::Sink)?;
+                }
                 if let Some(types) = attrs.types {
                     let subject = frames
                         .last()
@@ -327,7 +347,7 @@ fn attributes<E>(
                 "rel" => &mut attrs.rel,
                 "rev" => &mut attrs.rev,
                 "typeof" => &mut attrs.types,
-                "vocab" => return Err(Error::Unsupported("vocab")),
+                "vocab" => &mut attrs.vocab,
                 "inlist" => return Err(Error::Unsupported("inlist")),
                 "resource" => &mut attrs.resource,
                 "href" => &mut attrs.href,
@@ -359,6 +379,17 @@ fn frame_and_property_object<E>(
         .transpose()?;
     let active_base = base.as_ref().unwrap_or(inherited_base);
     let mut frame = Frame {
+        vocab: attrs
+            .vocab
+            .as_deref()
+            .map(|value| {
+                if value.is_empty() {
+                    Ok(None)
+                } else {
+                    resolve(value, active_base).map(Some)
+                }
+            })
+            .transpose()?,
         language: attrs
             .language
             .as_ref()
@@ -532,6 +563,15 @@ fn property_iri<E>(token: &str, frames: &[Frame]) -> Result<Iri<String>, Error<E
         return Err(Error::Unsupported(
             "blank-node or safe-CURIE predicate or datatype",
         ));
+    }
+    let mut characters = token.chars();
+    if characters
+        .next()
+        .is_some_and(xsd_datatypes::Xml11Name::name_start)
+        && characters.all(|ch| ch == '/' || xsd_datatypes::Xml11Name::name_char(ch))
+        && let Some(Some(vocabulary)) = frames.iter().rev().find_map(|frame| frame.vocab.as_ref())
+    {
+        return parse_iri(format!("{vocabulary}{token}"));
     }
     let value = expanded(token, frames.iter().rev())
         .or_else(|| initial_context::term(token).map(str::to_owned))

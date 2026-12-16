@@ -19,7 +19,10 @@ endpoints in the order `resource`, `href`, then `src`. The latter two
 resolve as IRI references against the XML base. `content` and `datatype` retain literal precedence.
 Descendant properties of this form keep the explicit subject.
 The [RDFa Core initial context](https://www.w3.org/2011/rdfa-context/rdfa-1.1)
-is embedded. Parsing does not fetch external resources.
+is embedded. A scoped `vocab` expands unprefixed terms and emits a
+`rdfa:usesVocabulary` statement about the active XML base. An empty
+`vocab` resets the default mapping for its subtree. Parsing does not fetch
+external resources.
 
 The reader takes a Tokio `AsyncRead`, a document byte limit, a nesting
 limit, and an async triple consumer. It awaits each consumer call before
@@ -29,7 +32,7 @@ the document byte limit. A terminal error leaves
 previously accepted triples in the caller's sink.
 
 This subset rejects incomplete relationships,
-implicit typed resources, vocabulary expansion, XML literals, and blank-node subjects.
+implicit typed resources, vocabulary entailment, XML literals, and blank-node subjects.
 HTML and XHTML host-language processing, RDFa 1.0, and official suite qualification
 remain open. The tests exercise the RDFa Core literal and context rules
 through the public asynchronous reader.
