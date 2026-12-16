@@ -1,10 +1,13 @@
 //! Evaluation context of one element and its subject selection.
 
+use iri_namespace::{NameSyntax, PrefixLabel};
 use iri_rfc3987::{Iri, IriRef};
 use rdf_structural_model::{BlankNodeId, LanguageTag, Subject};
 
 use crate::attributes::Attributes;
-use crate::terms::{expanded, expanded_iri, resolve, tokens, xml_space};
+use crate::curie::Curie;
+use crate::initial_context::InitialContext;
+use crate::terms::{resolve, tokens, xml_space};
 use crate::{Config, Error};
 
 #[derive(Default)]
@@ -17,7 +20,10 @@ pub(crate) struct Frame {
     pub(crate) explicit_subject: bool,
     pub(crate) resource: Option<Subject>,
     pub(crate) language: Option<Option<LanguageTag>>,
-    pub(crate) prefixes: Vec<(String, String)>,
+    /// Prefix mappings declared on this element; a later one wins.
+    pub(crate) prefixes: Vec<(PrefixLabel<String>, String)>,
+    /// The RDFa initial context, held by the document frame only.
+    pub(crate) initial_context: Option<InitialContext>,
     pub(crate) xml_namespaces: Vec<(String, String)>,
     pub(crate) pending: Option<PendingLiteral>,
     pub(crate) incomplete: Option<IncompleteRelationships>,
@@ -87,21 +93,22 @@ pub(crate) fn frame_and_property_object(
             })
             .transpose()?,
         prefixes: attrs.namespaces.clone(),
+        initial_context: parents.is_empty().then(InitialContext::new),
         ..Frame::default()
     };
     if let Some(prefixes) = attrs.prefix.as_deref() {
         let mut pairs = tokens(prefixes);
         while let Some(prefix) = pairs.next() {
-            let name = prefix
+            let label = prefix
                 .strip_suffix(':')
-                .filter(|name| name.is_empty() || xsd_datatypes::Xml11Name::ncname(name))
+                .and_then(|name| PrefixLabel::try_new(name.to_lowercase()).ok())
                 .ok_or(Error::Syntax("invalid RDFa prefix name"))?;
             let iri = pairs
                 .next()
                 .ok_or(Error::Syntax("missing RDFa prefix IRI"))?;
-            if !name.is_empty() && name != "_" {
+            if NameSyntax::Rdfa.accepts_prefix(&label) && !label.is_default() {
                 IriRef::parse(iri).map_err(|_| Error::Syntax("invalid RDFa prefix IRI"))?;
-                frame.prefixes.push((name.to_lowercase(), iri.to_owned()));
+                frame.prefixes.push((label, iri.to_owned()));
             }
         }
     }
@@ -181,6 +188,16 @@ pub(crate) fn frame_and_property_object(
     Ok((frame, property_object))
 }
 
+impl Frame {
+    /// The namespace this element binds to a lower-cased `prefix`.
+    pub(crate) fn prefix_binding(&self, prefix: &str) -> Option<&str> {
+        self.prefixes
+            .iter()
+            .rev()
+            .find_map(|(label, namespace)| (label.as_str() == prefix).then_some(namespace.as_str()))
+    }
+}
+
 pub(crate) fn anonymous_resource(config: &Config, element_end: u64) -> Result<Subject, Error> {
     let scope = config.blank_node_scope.as_ref().ok_or(Error::Unsupported(
         "anonymous resource requires a document scope",
@@ -229,10 +246,16 @@ pub(crate) fn resource(
             .map(|blank| Some(Subject::BlankNode(blank)))
             .map_err(|_| Error::Syntax("invalid blank-node CURIE reference"));
     }
-    match expanded(curie, std::iter::once(frame).chain(parents.iter().rev())) {
-        Some(value) if bracketed => Ok(expanded_iri(value, base).ok().map(Subject::Iri)),
-        Some(value) => expanded_iri(value, base).map(|iri| Some(Subject::Iri(iri))),
-        None if bracketed => Ok(None),
+    let scopes = || std::iter::once(frame).chain(parents.iter().rev());
+    if bracketed {
+        let iri = Curie::parse(curie).and_then(|curie| curie.expand(scopes(), base).ok().flatten());
+        return Ok(iri.map(Subject::Iri));
+    }
+    match Curie::parse(curie) {
+        Some(curie) => match curie.expand(scopes(), base)? {
+            Some(iri) => Ok(Some(Subject::Iri(iri))),
+            None => resolve(identifier, base).map(|iri| Some(Subject::Iri(iri))),
+        },
         None => resolve(identifier, base).map(|iri| Some(Subject::Iri(iri))),
     }
 }

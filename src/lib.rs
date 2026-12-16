@@ -3,6 +3,7 @@
 mod attributes;
 mod config;
 mod copy;
+mod curie;
 mod datetime;
 mod document;
 mod emit;

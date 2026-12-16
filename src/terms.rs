@@ -3,11 +3,10 @@
 use iri_rfc3987::{Iri, IriRef};
 use rdf_structural_model::{Literal, Subject, Term};
 
+use crate::curie::Curie;
 use crate::frame::Frame;
 use crate::host::Host;
 use crate::{Error, initial_context};
-
-pub(crate) const XHTML_VOCAB: &str = "http://www.w3.org/1999/xhtml/vocab#";
 
 pub(crate) fn resource_term(resource: Subject) -> Term {
     match resource {
@@ -55,32 +54,17 @@ pub(crate) fn term_or_iri(
             .map(|iri| parse_iri(iri.to_owned()))
             .transpose();
     }
-    if let Some(value) = expanded(token, frames.iter().rev()) {
-        let base = frames
-            .iter()
-            .rev()
-            .find_map(|frame| frame.prefix_base.as_ref().or(frame.base.as_ref()))
-            .expect("the root frame has a base");
-        return expanded_iri(value, base).map(Some);
+    let base = frames
+        .iter()
+        .rev()
+        .find_map(|frame| frame.prefix_base.as_ref().or(frame.base.as_ref()))
+        .expect("the root frame has a base");
+    if let Some(curie) = Curie::parse(token)
+        && let Some(iri) = curie.expand(frames.iter().rev(), base)?
+    {
+        return Ok(Some(iri));
     }
     parse_iri(token.to_owned()).map(Some)
-}
-
-pub(crate) fn expanded<'a>(token: &str, frames: impl Iterator<Item = &'a Frame>) -> Option<String> {
-    let (prefix, reference) = token.split_once(':')?;
-    if reference.starts_with("//") {
-        return None;
-    }
-    let namespace = if prefix.is_empty() {
-        XHTML_VOCAB
-    } else {
-        let prefix = prefix.to_lowercase();
-        frames
-            .flat_map(|frame| frame.prefixes.iter().rev())
-            .find_map(|(key, value)| (key == &prefix).then_some(value.as_str()))
-            .or_else(|| initial_context::prefix(&prefix))?
-    };
-    Some(format!("{namespace}{reference}"))
 }
 
 pub(crate) fn expanded_iri(value: String, base: &Iri<String>) -> Result<Iri<String>, Error> {

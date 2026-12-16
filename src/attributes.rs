@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use iri_namespace::PrefixLabel;
 use iri_rfc3987::IriRef;
 use quick_xml::XmlVersion;
 use quick_xml::events::BytesStart;
@@ -61,7 +62,7 @@ pub(crate) struct Attributes {
     pub(crate) resource: Option<String>,
     pub(crate) href: Option<String>,
     pub(crate) src: Option<String>,
-    pub(crate) namespaces: Vec<(String, String)>,
+    pub(crate) namespaces: Vec<(PrefixLabel<String>, String)>,
     pub(crate) xml_namespaces: Vec<(String, String)>,
     pub(crate) inlist: bool,
 }
@@ -111,8 +112,9 @@ impl Attributes {
             {
                 IriRef::parse(value.as_ref())
                     .map_err(|_| Error::Syntax("invalid namespace IRI"))?;
-                self.namespaces
-                    .push((prefix.to_lowercase(), value.into_owned()));
+                let label = PrefixLabel::try_new(prefix.to_lowercase())
+                    .map_err(|_| Error::Syntax("invalid namespace prefix"))?;
+                self.namespaces.push((label, value.into_owned()));
             }
             return Ok(());
         }
