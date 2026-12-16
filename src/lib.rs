@@ -13,6 +13,9 @@ use rdf_structural_model::{BlankNodeId, LanguageTag, Literal, Subject, Term, Tri
 use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
 
 mod initial_context;
+mod lists;
+
+use lists::Lists;
 
 const READ_AHEAD: usize = 8192;
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
@@ -27,6 +30,7 @@ pub struct Config {
     base: Iri<String>,
     max_bytes: NonZeroUsize,
     max_depth: NonZeroUsize,
+    max_list_entries: NonZeroUsize,
     blank_node_scope: Option<Iri<String>>,
 }
 
@@ -36,9 +40,17 @@ impl Config {
             base,
             max_bytes,
             max_depth,
+            max_list_entries: NonZeroUsize::new(1024).unwrap(),
             blank_node_scope: None,
         }
     }
+    /// Bound the number of list predicates across currently open scopes.
+    #[must_use]
+    pub fn with_list_limit(mut self, entries: NonZeroUsize) -> Self {
+        self.max_list_entries = entries;
+        self
+    }
+
     /// Assign a distinct scope to each independently imported document.
     #[must_use]
     pub fn with_blank_node_scope(mut self, scope: Iri<String>) -> Self {
@@ -56,6 +68,8 @@ pub enum Error<E> {
     InputLimit { limit: usize },
     #[error("document exceeds the {limit}-element depth budget")]
     DepthLimit { limit: usize },
+    #[error("active RDFa list mappings exceed the {limit}-entry budget")]
+    ListLimit { limit: usize },
     #[error("unsupported RDFa construct: {0}")]
     Unsupported(&'static str),
     #[error("invalid XML+RDFa input: {0}")]
@@ -83,6 +97,7 @@ struct Attributes {
     href: Option<String>,
     src: Option<String>,
     namespaces: Vec<(String, String)>,
+    inlist: bool,
 }
 
 #[derive(Default)]
@@ -97,9 +112,11 @@ struct Frame {
     pending: Option<PendingLiteral>,
     incomplete: Option<IncompleteRelationships>,
     skip_element: bool,
+    list_owner: usize,
 }
 
 struct IncompleteRelationships {
+    inlist: bool,
     rel: Option<String>,
     rev: Option<String>,
 }
@@ -108,13 +125,15 @@ struct PendingLiteral {
     properties: String,
     datatype: Option<Iri<String>>,
     text_start: usize,
+    list_cells: Option<Vec<BlankNodeId>>,
 }
 
 /// Read the supported XML+RDFa subset and await each triple.
 ///
 /// The input byte bound also bounds XML token size. A bounded stack retains
 /// context changes. Open literal properties share one text buffer bounded by
-/// the input byte budget. The source may read ahead by one 8 KiB buffer.
+/// the input byte budget. Lists retain bounded head/tail state and await each
+/// emitted triple. The source may read ahead by one 8 KiB buffer.
 /// Errors stop parsing. Earlier triples already accepted by the sink remain.
 pub async fn read_xml<R, F, E>(source: R, config: &Config, mut sink: F) -> Result<(), Error<E>>
 where
@@ -127,6 +146,7 @@ where
     reader.config_mut().expand_empty_elements = true;
     reader.config_mut().check_comments = true;
     let mut frames = Vec::new();
+    let mut lists = Lists::new(config);
     let mut buffer = Vec::new();
     let mut text = String::new();
     let mut pending_literals = 0_usize;
@@ -159,8 +179,10 @@ where
                     return Err(Error::Syntax("unbound element prefix"));
                 }
                 let attrs = attributes(resolver, &element)?;
-                let (frame, property_object) =
+                let (mut frame, property_object) =
                     frame_and_property_object(&frames, &attrs, config, reader.buffer_position())?;
+                frame.list_owner = list_owner(&frames, &frame);
+                lists.open(frame.list_owner == frames.len());
                 root_seen = true;
                 frames.push(frame);
 
@@ -192,6 +214,7 @@ where
                                     properties,
                                     datatype,
                                     text_start: text.len(),
+                                    list_cells: None,
                                 });
                             if !xml {
                                 pending_literals += 1;
@@ -239,20 +262,95 @@ where
                         .map_err(Error::Sink)?;
                     }
                 }
-                let (current, parents) = frames.split_last().expect("current element frame");
+                let current = frames.last().expect("current element frame");
+                let owner = current.list_owner;
                 if let Some(resource) = &current.resource
                     && current.incomplete.is_none()
                 {
+                    if attrs.inlist {
+                        append_list_values(
+                            &frames,
+                            owner,
+                            attrs.rel.as_deref(),
+                            &resource_term(resource.clone()),
+                            &mut lists,
+                            &mut sink,
+                        )
+                        .await?;
+                    }
                     emit_relationships(
                         &frames,
                         current_subject(&frames),
                         resource,
-                        attrs.rel.as_deref(),
+                        attrs.rel.as_deref().filter(|_| !attrs.inlist),
                         attrs.rev.as_deref(),
                         &mut sink,
                     )
                     .await?;
                 }
+                if let Some(incomplete) = &current.incomplete
+                    && incomplete.inlist
+                {
+                    for predicate in incomplete.rel.as_deref().into_iter().flat_map(tokens) {
+                        if let Some(predicate) = term_or_iri(predicate, &frames)? {
+                            lists.ensure(owner, predicate)?;
+                        }
+                    }
+                }
+
+                // Step 11 precedes completion of the inherited relationships
+                // and traversal of children, even when the lexical value will
+                // only become known at the closing XML event.
+                let mut property_object = property_object;
+                if attrs.inlist {
+                    if let (Some(properties), Some(object)) =
+                        (property.take(), property_object.take())
+                    {
+                        append_list_values(
+                            &frames,
+                            owner,
+                            Some(&properties),
+                            &resource_term(object),
+                            &mut lists,
+                            &mut sink,
+                        )
+                        .await?;
+                    }
+                    if let Some((properties, datatype, content)) = explicit_literal.take() {
+                        let literal = literal(content, datatype, &frames)?;
+                        append_list_values(
+                            &frames,
+                            owner,
+                            Some(&properties),
+                            &Term::Literal(literal),
+                            &mut lists,
+                            &mut sink,
+                        )
+                        .await?;
+                    }
+                    if let Some(pending) = frames
+                        .last()
+                        .expect("current element frame")
+                        .pending
+                        .as_ref()
+                    {
+                        let mut cells = Vec::new();
+                        for predicate in tokens(&pending.properties) {
+                            if let Some(predicate) = term_or_iri(predicate, &frames)? {
+                                cells.push(lists.reserve(owner, predicate, &mut sink).await?);
+                            }
+                        }
+                        frames
+                            .last_mut()
+                            .expect("current element frame")
+                            .pending
+                            .as_mut()
+                            .expect("pending property")
+                            .list_cells = Some(cells);
+                    }
+                }
+
+                let (current, parents) = frames.split_last().expect("current element frame");
                 if !current.skip_element
                     && let Some((index, parent)) = parents
                         .iter()
@@ -262,11 +360,24 @@ where
                     && let Some(incomplete) = &parent.incomplete
                 {
                     let context = &parents[..=index];
+                    if incomplete.inlist {
+                        // The step-10 entry belongs to the parent context,
+                        // even when the child starts an independent mapping.
+                        append_list_values(
+                            context,
+                            parent.list_owner,
+                            incomplete.rel.as_deref(),
+                            &resource_term(current_subject(&frames).clone()),
+                            &mut lists,
+                            &mut sink,
+                        )
+                        .await?;
+                    }
                     emit_relationships(
                         context,
                         current_subject(context),
                         current_subject(&frames),
-                        incomplete.rel.as_deref(),
+                        incomplete.rel.as_deref().filter(|_| !incomplete.inlist),
                         incomplete.rev.as_deref(),
                         &mut sink,
                     )
@@ -296,15 +407,23 @@ where
                         }
                         content
                     };
-                    emit_literals(
-                        &frames,
-                        &pending.properties,
-                        pending.datatype,
-                        content,
-                        &mut sink,
-                    )
-                    .await?;
+                    if let Some(cells) = pending.list_cells {
+                        let object = Term::Literal(literal(content, pending.datatype, &frames)?);
+                        for cell in cells {
+                            lists::first(cell, object.clone(), &mut sink).await?;
+                        }
+                    } else {
+                        emit_literals(
+                            &frames,
+                            &pending.properties,
+                            pending.datatype,
+                            content,
+                            &mut sink,
+                        )
+                        .await?;
+                    }
                 }
+                lists.close(current_subject(&frames), &mut sink).await?;
                 frames.pop();
             }
             Event::Text(value) => {
@@ -452,7 +571,13 @@ fn attributes<E>(
                 "rev" => &mut attrs.rev,
                 "typeof" => &mut attrs.types,
                 "vocab" => &mut attrs.vocab,
-                "inlist" => return Err(Error::Unsupported("inlist")),
+                "inlist" => {
+                    if attrs.inlist {
+                        return Err(Error::Syntax("duplicate RDFa attribute"));
+                    }
+                    attrs.inlist = true;
+                    continue;
+                }
                 "resource" => &mut attrs.resource,
                 "href" => &mut attrs.href,
                 "src" => &mut attrs.src,
@@ -557,6 +682,7 @@ fn frame_and_property_object<E>(
             None if typed_without_about => anonymous()?,
             None => {
                 frame.incomplete = Some(IncompleteRelationships {
+                    inlist: attrs.inlist,
                     rel: attrs.rel.clone(),
                     rev: attrs.rev.clone(),
                 });
@@ -677,6 +803,49 @@ fn current_subject(frames: &[Frame]) -> &Subject {
                 .find_map(|frame| frame.resource.as_ref().or(frame.subject.as_ref()))
         })
         .expect("document frame establishes an RDFa subject")
+}
+
+fn list_owner(parents: &[Frame], frame: &Frame) -> usize {
+    let Some(parent) = parents.last() else {
+        return 0;
+    };
+    if frame.skip_element {
+        return parent.list_owner;
+    }
+    let parent_object = parents
+        .iter()
+        .rev()
+        .find_map(|parent| parent.resource.as_ref().or(parent.subject.as_ref()));
+    let subject = frame.subject.as_ref().or(parent_object);
+    let inherited_subject = current_subject(&parents[..=parent.list_owner]);
+    // A changed new subject creates a new mapping. A subject inherited from
+    // a relationship object also needs a fresh mapping if the old map belongs
+    // to a different subject (test-suite case 0226).
+    if subject.is_some_and(|subject| Some(subject) != parent_object || subject != inherited_subject)
+    {
+        parents.len()
+    } else {
+        parent.list_owner
+    }
+}
+
+async fn append_list_values<F, E>(
+    frames: &[Frame],
+    owner: usize,
+    predicates: Option<&str>,
+    object: &Term,
+    lists: &mut Lists<'_>,
+    sink: &mut F,
+) -> Result<(), Error<E>>
+where
+    F: AsyncFnMut(Triple) -> Result<(), E>,
+{
+    for predicate in predicates.into_iter().flat_map(tokens) {
+        if let Some(predicate) = term_or_iri(predicate, frames)? {
+            lists.append(owner, predicate, object.clone(), sink).await?;
+        }
+    }
+    Ok(())
 }
 
 async fn emit_relationships<F, E>(

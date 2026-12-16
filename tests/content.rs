@@ -1049,3 +1049,200 @@ async fn xml_literal_preserves_comments_and_processing_instructions() {
     );
     assert_eq!(triples[1].object(), &Term::Literal(Literal::string("CD")));
 }
+
+fn iri(text: &str) -> Iri<String> {
+    Iri::parse_owned(text.to_owned()).unwrap()
+}
+
+fn list_values(graph: &[Triple], head: &Term) -> Vec<Term> {
+    let mut values = Vec::new();
+    let mut node = head;
+    while let Term::BlankNode(label) = node {
+        assert!(values.len() < graph.len(), "cycle in generated collection");
+        let entries = |predicate: &str| {
+            let statements: Vec<_> = graph
+                .iter()
+                .filter(|triple| {
+                    triple.subject() == &Subject::BlankNode(label.clone())
+                        && triple.predicate().as_str() == predicate
+                })
+                .collect();
+            assert_eq!(
+                statements.len(),
+                1,
+                "expected one {predicate} per list cell"
+            );
+            statements[0].object()
+        };
+        values.push(entries("http://www.w3.org/1999/02/22-rdf-syntax-ns#first").clone());
+        node = entries("http://www.w3.org/1999/02/22-rdf-syntax-ns#rest");
+    }
+    assert_eq!(
+        node,
+        &Term::Iri(iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#nil"))
+    );
+    values
+}
+
+fn lists_at(graph: &[Triple], subject: &str, predicate: &str) -> Vec<Vec<Term>> {
+    graph
+        .iter()
+        .filter(|triple| {
+            triple.subject() == &Subject::Iri(iri(subject))
+                && triple.predicate().as_str() == predicate
+        })
+        .map(|triple| list_values(graph, triple.object()))
+        .collect()
+}
+
+async fn collect_inlist(input: &[u8]) -> Vec<Triple> {
+    let mut graph = Vec::new();
+    read_xml(
+        input,
+        &config(8192, 24).with_blank_node_scope(iri("urn:doc-scope")),
+        async |triple| {
+            graph.push(triple);
+            Ok::<_, Infallible>(())
+        },
+    )
+    .await
+    .unwrap();
+    graph
+}
+
+#[tokio::test]
+async fn inlist_preserves_order_for_deferred_and_nested_values() {
+    let xml = br#"<doc about="urn:s" prefix="ex: urn:ex:">
+      <p property="ex:list" inlist="">a<i property="ex:list" inlist="">b</i></p>
+      <p rel="ex:list" rev="ex:reverse" href="urn:target" inlist="any-value"/>
+      <p property="ex:list" inlist="" content="c"/>
+    </doc>"#;
+    let graph = collect_inlist(xml.as_slice()).await;
+    assert_eq!(
+        lists_at(&graph, "urn:s", "urn:ex:list"),
+        vec![vec![
+            Term::Literal(Literal::string("ab")),
+            Term::Literal(Literal::string("b")),
+            Term::Iri(iri("urn:target")),
+            Term::Literal(Literal::string("c")),
+        ]]
+    );
+    assert!(graph.contains(&Triple::new(
+        Subject::Iri(iri("urn:target")),
+        iri("urn:ex:reverse"),
+        Term::Iri(iri("urn:s"))
+    )));
+}
+
+#[tokio::test]
+async fn inlist_separates_repeated_subject_scopes_and_implicit_object_contexts() {
+    let xml = br#"<doc about="urn:outer" prefix="ex: urn:ex:">
+      <div about="urn:same"><p property="ex:list" inlist="" content="one"/></div>
+      <div about="urn:same"><p property="ex:list" inlist="" content="two"/></div>
+      <p property="ex:list" inlist="" content="outer"/>
+      <span rel="ex:edge" resource="urn:target"><p property="ex:list" inlist="" content="inner"/></span>
+    </doc>"#;
+    let graph = collect_inlist(xml.as_slice()).await;
+    assert_eq!(
+        lists_at(&graph, "urn:same", "urn:ex:list"),
+        vec![
+            vec![Term::Literal(Literal::string("one"))],
+            vec![Term::Literal(Literal::string("two"))],
+        ]
+    );
+    assert_eq!(
+        lists_at(&graph, "urn:outer", "urn:ex:list"),
+        vec![vec![Term::Literal(Literal::string("outer"))]]
+    );
+    assert_eq!(
+        lists_at(&graph, "urn:target", "urn:ex:list"),
+        vec![vec![Term::Literal(Literal::string("inner"))]]
+    );
+}
+
+#[tokio::test]
+async fn hanging_inlist_relations_complete_against_the_captured_list_even_after_scope_changes() {
+    let xml = br#"<doc about="urn:s" prefix="ex: urn:ex:">
+      <p rel="ex:empty" inlist=""/>
+      <p rel="ex:list" inlist=""><wrap><a href="urn:first"/></wrap><a href="urn:second"/></p>
+      <p property="ex:asserted" resource="[_:list%20cell%200]" />
+    </doc>"#;
+    let graph = collect_inlist(xml.as_slice()).await;
+    assert_eq!(lists_at(&graph, "urn:s", "urn:ex:empty"), vec![vec![]]);
+    assert_eq!(
+        lists_at(&graph, "urn:s", "urn:ex:list"),
+        vec![vec![
+            Term::Iri(iri("urn:first")),
+            Term::Iri(iri("urn:second")),
+        ]]
+    );
+    assert!(graph.iter().any(|triple| {
+        triple.predicate().as_str() == "urn:ex:asserted" &&
+            matches!(triple.object(), Term::BlankNode(node) if node.label() == "list%20cell%200") &&
+            graph.iter().all(|candidate| {
+                candidate.predicate().as_str() != "http://www.w3.org/1999/02/22-rdf-syntax-ns#first"
+                    || !matches!((candidate.subject(), triple.object()), (Subject::BlankNode(a), Term::BlankNode(b)) if a == b)
+            })
+    }));
+}
+
+#[tokio::test]
+async fn rdfa_list_items_apply_backpressure_before_the_closing_element() {
+    use std::{
+        cell::Cell,
+        future::{Future, pending},
+        pin::pin,
+        task::Poll,
+    };
+
+    let mut xml = br#"<doc prefix="ex: urn:ex:" about="urn:s"><p property="ex:list" content="first" inlist=""/>"#.to_vec();
+    xml.resize(20_000, b' ');
+    xml.extend_from_slice(b"</doc>");
+    let mut source = xml.as_slice();
+    let options = config(32_000, 16).with_blank_node_scope(iri("urn:scope"));
+    let calls = Cell::new(0);
+    {
+        let mut read = pin!(read_xml(&mut source, &options, async |triple| {
+            calls.set(calls.get() + 1);
+            assert_eq!(
+                triple.predicate().as_str(),
+                "http://www.w3.org/1999/02/22-rdf-syntax-ns#first"
+            );
+            pending::<Result<(), Infallible>>().await
+        }));
+        std::future::poll_fn(|cx| {
+            assert!(read.as_mut().poll(cx).is_pending());
+            assert!(read.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+    }
+    assert_eq!(calls.get(), 1);
+    assert_eq!(xml.len() - source.len(), 8192);
+}
+
+#[tokio::test]
+async fn rdfa_list_budget_counts_live_predicates_and_releases_closed_scopes() {
+    let options = config(4096, 16)
+        .with_blank_node_scope(iri("urn:scope"))
+        .with_list_limit(NonZeroUsize::new(1).unwrap());
+    let sink = async |_: Triple| Ok::<_, Infallible>(());
+    let valid = br#"<doc>
+      <div about="urn:a"><p inlist="" property="urn:list" content="one"/></div>
+      <div about="urn:b"><p inlist="" property="urn:list" content="two"/></div>
+    </doc>"#;
+    read_xml(valid.as_slice(), &options, sink).await.unwrap();
+    let invalid = br#"<doc>
+      <p inlist="" property="urn:list" content="one"/><p inlist="" property="urn:other" content="two"/>
+    </doc>"#;
+    assert!(matches!(
+        read_xml(invalid.as_slice(), &options, sink).await,
+        Err(Error::ListLimit { limit: 1 })
+    ));
+
+    let no_scope = br#"<doc inlist="" property="urn:list" content="one"/>"#;
+    assert!(matches!(
+        read_xml(no_scope.as_slice(), &config(4096, 16), sink).await,
+        Err(Error::Unsupported("RDFa list requires a document scope"))
+    ));
+}

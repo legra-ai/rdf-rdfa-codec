@@ -38,3 +38,25 @@ No selected case requires an unsupported suite option at this revision.
 Separate HTML, XHTML, SVG, and RDFa 1.0 qualification remains open.
 
 Run `cargo test --locked --test w3c_xml -- --nocapture` to see the report.
+
+
+## Adapted collection cases
+
+`inlist-fixtures.jsonl` preserves the original markup and SPARQL strings
+for cases 0218–0227 from the same revision. SHA-256 is
+`8cbd174d11b334df6cd3107653c65b729c4327ab3b54db65d2c76ca5c5a67ef1`.
+These cases are designated for other host languages in the upstream
+manifest. Here they run through the XML wrapper and pass all ten ASK
+queries. They are tracked separately from the 126 manifest-selected XML
+cases and provide no HTML or SVG host-language coverage.
+
+Cases 0226 and 0227 also compare the complete seven-triple graph up to
+blank-node names. They require a singleton list on the document subject,
+a separate singleton list on the relationship target, and the edge
+between those subjects. In 0226 the child inherits the target through
+the parent's current object resource. The inherited list mapping still
+belongs to the document subject, so the target opens its own mapping.
+In 0227 the target uses an explicit subject following an incomplete
+relationship. Skipped wrappers pass the mapping through, and completing
+an incomplete list relationship always appends to the mapping captured
+where that relationship was declared.

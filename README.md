@@ -54,12 +54,22 @@ Incomplete `rel` and `rev` relationships can complete against each
 child branch, including through elements without RDFa statements. Their
 placeholder blank nodes require a document scope.
 
+`inlist` collects forward relationships and literal or resource properties.
+Incomplete list relationships retain the mapping where they started, including
+when a descendant opens a new subject scope. A new list cell is emitted as
+its item becomes available. The reader retains only the head and tail of
+each live list, plus the cells awaiting descendant-text values. It closes
+the list with `rdf:nil` when the owning element ends. Nonempty lists use the
+configured blank-node scope. The default limit is 1,024 active list
+predicates across open scopes and can be changed with `with_list_limit`.
+
 This subset rejects vocabulary entailment. XML literals without child elements use shared exclusive XML canonicalization and ignore the content attribute, as prescribed by RDFa Core. CDATA and XML references preserve their character content. Comments and processing instructions are retained in XML literals. Child elements still produce a typed unsupported error. Element support needs namespace-preserving canonicalization that merges in-scope declarations onto each top-level child.
 HTML and XHTML host-language processing and RDFa 1.0 remain open.
 The [pinned XML+RDFa 1.1 qualification](tests/w3c/SOURCE.md) runs all 126
 applicable suite cases. The baseline records 125 matches and one unsupported
 input, with no parser failures or wrong ASK results. The tests exercise the RDFa Core literal and context rules
-through the public asynchronous reader.
+through the public asynchronous reader. Ten separately adapted list cases
+pass through the XML wrapper. Two also require exact expected graph equality.
 
 ## Standards and conformance targets
 
