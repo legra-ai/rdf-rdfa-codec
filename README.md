@@ -38,7 +38,10 @@ previously accepted triples in the caller's sink.
 
 The document root can carry `typeof` without `about`. For explicit
 `rel` and `rev` relationships, `typeof` describes the target when
-`about` is absent. An explicit `about` still identifies the typed node.
+`about` is absent. An explicit `about` still identifies the typed node. Outside relationships,
+`typeof` can describe a resource selected by `resource`, `href`, or `src`.
+For a nested resource-valued property without `about`, its target is typed
+and becomes the subject for descendants.
 
 This subset rejects incomplete relationships,
 implicit typed resources, vocabulary entailment, XML literals, and empty blank-node CURIE references.
