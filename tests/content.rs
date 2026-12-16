@@ -929,8 +929,7 @@ async fn xml_literal_canonicalizes_descendant_text_and_ignores_content() {
 async fn xml_literal_rejects_markup_instead_of_flattening_or_suppressing_it() {
     for child in [
         r#"<n:child property="dc:title" xmlns:n="urn:namespace"/>"#,
-        "<!--comment-->",
-        "<?test value?>",
+        "<child>text</child>",
     ] {
         let input = format!(
             r#"<doc about="urn:s" property="dc:description" datatype="rdf:XMLLiteral">{child}</doc>"#
@@ -1021,4 +1020,32 @@ async fn relative_prefix_bindings_resolve_after_expansion_in_the_use_scope() {
         triples[2].predicate().as_str(),
         "https://example.org/relative/#label"
     );
+}
+
+#[tokio::test]
+async fn xml_literal_preserves_comments_and_processing_instructions() {
+    let xml = br#"<doc about="urn:subject">
+        <entry property="dc:title" datatype="rdf:XMLLiteral">A<!-- &amp; --><?example data?>B</entry>
+        <entry property="dc:title">C<!-- hidden --><?example hidden?>D</entry>
+    </doc>"#;
+    let mut triples = Vec::new();
+    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 2);
+    assert_eq!(
+        triples[0].object(),
+        &Term::Literal(
+            Literal::typed(
+                "A<!-- &amp; --><?example data?>B",
+                Iri::parse_owned("http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral".into())
+                    .unwrap()
+            )
+            .unwrap()
+        )
+    );
+    assert_eq!(triples[1].object(), &Term::Literal(Literal::string("CD")));
 }
