@@ -138,8 +138,10 @@ fn oxixml_read(runtime: &Runtime, input: &str) -> usize {
             .unwrap()
             .with_host_language(HostLanguage::Xml)
             .for_slice(input)
-            .map(|triple| black_box(triple.unwrap()))
-            .count()
+            .fold(0, |count, triple| {
+                black_box(triple.unwrap());
+                count + 1
+            })
     })
 }
 
