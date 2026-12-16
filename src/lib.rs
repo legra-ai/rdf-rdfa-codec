@@ -451,12 +451,13 @@ fn frame_and_property_object<E>(
             ))?;
         frame.resource = Some(resolve_endpoint(endpoint)?);
     } else if let Some(endpoint) = endpoint {
-        if attrs.property.is_none() || attrs.about.is_none() {
+        let iri_valued = attrs.content.is_none() && attrs.datatype.is_none();
+        if attrs.property.is_none() || (!iri_valued && attrs.about.is_none()) {
             return Err(Error::Unsupported(
                 "resource without explicit property subject",
             ));
         }
-        if attrs.content.is_none() && attrs.datatype.is_none() {
+        if iri_valued {
             property_object = Some(resolve_endpoint(endpoint)?);
         }
     }

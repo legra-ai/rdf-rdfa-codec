@@ -398,3 +398,27 @@ async fn default_vocabulary_is_scoped_and_declared_on_the_base_iri() {
         &Term::Iri(Iri::parse_owned("https://example.org/vocab/".into()).unwrap())
     );
 }
+
+#[tokio::test]
+async fn iri_property_uses_inherited_subject_without_about() {
+    let xml = br#"<doc about="urn:subject">
+        <entry property="dc:relation" href="target">
+            <label property="dc:title">Label</label>
+        </entry>
+    </doc>"#;
+    let mut triples = Vec::new();
+    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 2);
+    let subject = Subject::Iri(Iri::parse_owned("urn:subject".into()).unwrap());
+    assert_eq!(triples[0].subject(), &subject);
+    assert_eq!(triples[1].subject(), &subject);
+    assert_eq!(
+        triples[0].object(),
+        &Term::Iri(Iri::parse_owned("https://example.org/target".into()).unwrap())
+    );
+}
