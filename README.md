@@ -44,7 +44,8 @@ The document root can carry `typeof` without `about`. For explicit
 `about` is absent. An explicit `about` still identifies the typed node. Outside relationships,
 `typeof` can describe a resource selected by `resource`, `href`, or `src`.
 For a nested resource-valued property without `about`, its target is typed
-and becomes the subject for descendants. The reader also creates a fresh
+and becomes the subject for descendants. Standalone endpoint attributes
+can also establish a subject, and can complete an inherited relationship. The reader also creates a fresh
 blank node for anonymous typed resources when a document scope is supplied.
 
 Incomplete `rel` and `rev` relationships can complete against each
@@ -54,8 +55,8 @@ placeholder blank nodes require a document scope.
 This subset rejects vocabulary entailment and XML literals.
 HTML and XHTML host-language processing and RDFa 1.0 remain open.
 The [pinned XML+RDFa 1.1 qualification](tests/w3c/SOURCE.md) runs all 126
-applicable suite cases. The baseline records 106 matches and 20 unsupported
-inputs, with no parser failures or wrong ASK results. The tests exercise the RDFa Core literal and context rules
+applicable suite cases. The baseline records 114 matches, 10 unsupported
+inputs, and two parser failures, with no wrong ASK results. The tests exercise the RDFa Core literal and context rules
 through the public asynchronous reader.
 
 ## Standards and conformance targets

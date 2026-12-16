@@ -518,12 +518,8 @@ fn frame_and_property_object<E>(
                 frame.resource = Some(object.clone());
             }
             property_object = Some(object);
-        } else if typed_without_about {
+        } else if attrs.about.is_none() {
             frame.subject = Some(resolve_endpoint(endpoint)?);
-        } else if attrs.property.is_none() || attrs.about.is_none() {
-            return Err(Error::Unsupported(
-                "resource without explicit property subject",
-            ));
         }
     } else if typed_without_about {
         if iri_property {
