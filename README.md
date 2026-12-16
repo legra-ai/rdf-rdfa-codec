@@ -14,7 +14,9 @@ named `about` subject. It emits forward and reverse relationships from
 `rel` and `rev` when `about` and `resource` name both endpoints. Descendant
 elements inherit the relationship object until they establish a subject.
 With an explicit named `about`, a `property` can also use `resource` as
-its IRI value. `content` and `datatype` retain literal precedence.
+its IRI value. Explicit relationships and IRI-valued properties select
+endpoints in the order `resource`, `href`, then `src`. The latter two
+resolve as IRI references against the XML base. `content` and `datatype` retain literal precedence.
 Descendant properties of this form keep the explicit subject.
 The [RDFa Core initial context](https://www.w3.org/2011/rdfa-context/rdfa-1.1)
 is embedded. Parsing does not fetch external resources.
@@ -27,7 +29,7 @@ the document byte limit. A terminal error leaves
 previously accepted triples in the caller's sink.
 
 This subset rejects incomplete relationships,
-`href` or `src` endpoints, implicit typed resources, vocabulary expansion, XML literals, and blank-node subjects.
+implicit typed resources, vocabulary expansion, XML literals, and blank-node subjects.
 HTML and XHTML host-language processing, RDFa 1.0, and official suite qualification
 remain open. The tests exercise the RDFa Core literal and context rules
 through the public asynchronous reader.
