@@ -1,8 +1,10 @@
 //! Bounded asynchronous extraction of RDFa statements from XML.
 
+use std::borrow::Cow;
 use std::num::NonZeroUsize;
 
 use iri_rfc3987::{Iri, IriRef};
+use quick_xml::events::attributes::Attribute;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{NamespaceResolver, ResolveResult};
 use quick_xml::{NsReader, XmlVersion};
@@ -13,6 +15,7 @@ mod initial_context;
 
 const READ_AHEAD: usize = 8192;
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
+const XMLNS: &str = "http://www.w3.org/2000/xmlns/";
 const XHTML: &str = "http://www.w3.org/1999/xhtml";
 const XHTML_VOCAB: &str = "http://www.w3.org/1999/xhtml/vocab#";
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
@@ -348,12 +351,13 @@ fn attributes<E>(
         let value = attribute.normalized_value(XmlVersion::Explicit1_0)?;
         check_xml(&value)?;
         if let Some(binding) = attribute.key.as_namespace_binding() {
+            let xml_prefix = matches!(binding, quick_xml::name::PrefixDeclaration::Named("xml"));
+            if value == XMLNS || (value == XML) != xml_prefix {
+                return Err(Error::Syntax("invalid reserved XML namespace binding"));
+            }
             if let quick_xml::name::PrefixDeclaration::Named(prefix) = binding
                 && prefix != "_"
             {
-                if attribute.value.contains('&') {
-                    return Err(Error::Unsupported("escaped namespace IRI"));
-                }
                 Iri::parse(value.as_ref()).map_err(|_| Error::Syntax("invalid namespace IRI"))?;
                 attrs
                     .namespaces
@@ -362,14 +366,25 @@ fn attributes<E>(
             continue;
         }
         let (namespace, local) = resolver.resolve_attribute(attribute.key);
-        let destination = match namespace {
+        let namespace = match namespace {
             ResolveResult::Unknown(_) => return Err(Error::Syntax("unbound attribute prefix")),
-            ResolveResult::Bound(namespace) if namespace.0 == XML => match local.as_ref() {
+            ResolveResult::Unbound => None,
+            ResolveResult::Bound(namespace) => {
+                // The resolver stores the lexical spelling of the binding.
+                let binding = Attribute {
+                    key: attribute.key,
+                    value: Cow::Borrowed(namespace.0),
+                };
+                Some(binding.normalized_value(XmlVersion::Explicit1_0)?)
+            }
+        };
+        let destination = match namespace.as_deref() {
+            Some(XML) => match local.as_ref() {
                 "base" => &mut attrs.base,
                 "lang" => &mut attrs.language,
                 _ => continue,
             },
-            ResolveResult::Bound(namespace) if namespace.0 != XHTML => continue,
+            Some(namespace) if namespace != XHTML => continue,
             _ => match local.as_ref() {
                 "about" => &mut attrs.about,
                 "prefix" => &mut attrs.prefix,
