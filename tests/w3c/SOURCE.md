@@ -24,13 +24,14 @@ Each row records the test ID, expected ASK value, and observed outcome.
 
 | Outcome | Cases |
 |---|---:|
-| Matching ASK | 125 |
-| Unsupported input | 1 |
+| Matching ASK | 126 |
+| Unsupported input | 0 |
 | Parser failure | 0 |
 | Wrong ASK | 0 |
 
-The remaining unsupported input, `0295`, contains descendant markup in
-an XML literal. Cases `0196` and `0261` exercise the shared canonicalizer
+Case `0295` contains descendant markup in an XML literal and its ASK only
+checks for a nonempty graph. Focused tests separately require exact XML lexical
+forms and descendant statement extraction. Cases `0196` and `0261` exercise the shared canonicalizer
 on text-only XML literals. Cases `0140`, `0180`, and `0319` cover
 non-IRI predicate tokens, the reserved default prefix, and relative
 prefix bindings respectively.

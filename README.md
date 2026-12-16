@@ -63,11 +63,15 @@ the list with `rdf:nil` when the owning element ends. Nonempty lists use the
 configured blank-node scope. The default limit is 1,024 active list
 predicates across open scopes and can be changed with `with_list_limit`.
 
-This subset rejects vocabulary entailment. XML literals without child elements use shared exclusive XML canonicalization and ignore the content attribute, as prescribed by RDFa Core. CDATA and XML references preserve their character content. Comments and processing instructions are retained in XML literals. Child elements still produce a typed unsupported error. Element support needs namespace-preserving canonicalization that merges in-scope declarations onto each top-level child.
+This subset rejects vocabulary entailment. XML literals use the shared
+namespace-aware canonicalization operation and ignore the content attribute.
+Child elements retain their effective namespace bindings, and their RDFa
+statements are still extracted. CDATA, references, comments and processing
+instructions preserve their XML content. Overlapping XML literals share one
+bounded capture buffer.
 HTML and XHTML host-language processing and RDFa 1.0 remain open.
 The [pinned XML+RDFa 1.1 qualification](tests/w3c/SOURCE.md) runs all 126
-applicable suite cases. The baseline records 125 matches and one unsupported
-input, with no parser failures or wrong ASK results. The tests exercise the RDFa Core literal and context rules
+applicable suite cases. The baseline records 126 matches, with no unsupported inputs, parser failures or wrong ASK results. The tests exercise the RDFa Core literal and context rules
 through the public asynchronous reader. Ten separately adapted list cases
 pass through the XML wrapper. Two also require exact expected graph equality.
 

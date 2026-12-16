@@ -98,6 +98,7 @@ async fn stalled_sink_stops_reads_at_the_input_buffer() {
         br#"<doc><entry property="license" content="record"/>"#.as_slice(),
         br#"<doc><entry property="license">record</entry>"#.as_slice(),
         br#"<doc><entry property="license" datatype="rdf:XMLLiteral">record</entry>"#.as_slice(),
+        br#"<doc><entry property="dc:title" datatype="rdf:XMLLiteral"><child property="license" content="record"/>"#.as_slice(),
     ] {
         let mut xml = first_property.to_vec();
         xml.resize(20_000, b' ');
@@ -926,26 +927,125 @@ async fn xml_literal_canonicalizes_descendant_text_and_ignores_content() {
 }
 
 #[tokio::test]
-async fn xml_literal_rejects_markup_instead_of_flattening_or_suppressing_it() {
-    for child in [
-        r#"<n:child property="dc:title" xmlns:n="urn:namespace"/>"#,
-        "<child>text</child>",
-    ] {
-        let input = format!(
-            r#"<doc about="urn:s" property="dc:description" datatype="rdf:XMLLiteral">{child}</doc>"#
+async fn xml_literal_preserves_child_markup_namespace_scope_and_rdfa_statements() {
+    let input = br#"<doc about="urn:s" xmlns:Q="urn:outer" xmlns:unused="urn:unused" xmlns="urn:default"><literal property="dc:description" datatype="rdf:XMLLiteral">a&amp;<!--comment--><plain property="dc:title" value="Q:T">first</plain><Q:child xmlns:Q="urn:rebound" property="dc:creator" value="Q:T">second</Q:child><Q:last xmlns=""/><?end x?></literal><sibling property="dc:publisher" content="third"/></doc>"#;
+    let mut triples = Vec::new();
+    read_xml(input.as_slice(), &config(4096, 16), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 4);
+    for triple in &triples {
+        assert_eq!(
+            triple.subject(),
+            &Subject::Iri(Iri::parse_owned("urn:s".to_owned()).unwrap())
         );
-        let mut emitted = false;
-        let result = read_xml(input.as_bytes(), &config(4096, 16), async |_: Triple| {
-            emitted = true;
-            Ok::<_, Infallible>(())
-        })
-        .await;
-        assert!(!emitted);
-        assert!(matches!(
-            result,
-            Err(Error::Unsupported("XML literal descendant markup"))
-        ));
     }
+    assert_eq!(
+        triples[0].predicate().as_str(),
+        "http://purl.org/dc/terms/title"
+    );
+    assert_eq!(
+        triples[0].object(),
+        &Term::Literal(Literal::string("first"))
+    );
+    assert_eq!(
+        triples[1].predicate().as_str(),
+        "http://purl.org/dc/terms/creator"
+    );
+    assert_eq!(
+        triples[1].object(),
+        &Term::Literal(Literal::string("second"))
+    );
+    assert_eq!(
+        triples[2].predicate().as_str(),
+        "http://purl.org/dc/terms/description"
+    );
+    let Term::Literal(literal) = triples[2].object() else {
+        panic!("expected XML literal");
+    };
+    assert_eq!(
+        literal.metadata().datatype().as_str(),
+        "http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral"
+    );
+    assert_eq!(
+        literal.lexical(),
+        concat!(
+            "a&amp;<!--comment-->",
+            r#"<plain xmlns="urn:default" xmlns:Q="urn:outer" xmlns:unused="urn:unused" property="dc:title" value="Q:T">first</plain>"#,
+            r#"<Q:child xmlns="urn:default" xmlns:Q="urn:rebound" xmlns:unused="urn:unused" property="dc:creator" value="Q:T">second</Q:child>"#,
+            r#"<Q:last xmlns:Q="urn:outer" xmlns:unused="urn:unused"></Q:last>"#,
+            "<?end x?>",
+        )
+    );
+    assert_eq!(
+        triples[3].predicate().as_str(),
+        "http://purl.org/dc/terms/publisher"
+    );
+    assert_eq!(
+        triples[3].object(),
+        &Term::Literal(Literal::string("third"))
+    );
+}
+
+#[tokio::test]
+async fn overlapping_xml_literals_omit_their_own_elements_and_share_capture() {
+    let input = br#"<doc about="urn:s" xmlns:p="urn:one"><outer property="dc:description" datatype="rdf:XMLLiteral">A<inner xmlns:p="urn:two" property="dc:title" datatype="rdf:XMLLiteral"><p:x><![CDATA[<&]]></p:x></inner>B</outer></doc>"#;
+    let mut output = Vec::new();
+    read_xml(input.as_slice(), &config(4096, 16), async |triple| {
+        output.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(output.len(), 2);
+    let [inner, outer] = output.as_slice() else {
+        unreachable!()
+    };
+    let Term::Literal(inner) = inner.object() else {
+        panic!("expected inner XML literal")
+    };
+    let Term::Literal(outer) = outer.object() else {
+        panic!("expected outer XML literal")
+    };
+    assert_eq!(inner.lexical(), r#"<p:x xmlns:p="urn:two">&lt;&amp;</p:x>"#);
+    assert_eq!(
+        outer.lexical(),
+        r#"A<inner xmlns:p="urn:two" datatype="rdf:XMLLiteral" property="dc:title"><p:x>&lt;&amp;</p:x></inner>B"#
+    );
+}
+
+#[tokio::test]
+async fn overlapping_xml_literals_are_not_charged_twice_for_shared_input() {
+    let cap = rdf_reasoning::RDF_XML_LITERAL_MAX_BYTES;
+    let content_size = cap * 3 / 4;
+    let opening = r#"<doc><outer property="dc:description" datatype="rdf:XMLLiteral"><inner property="dc:title" datatype="rdf:XMLLiteral">"#;
+    let mut input = opening.to_owned();
+    input.extend(std::iter::repeat_n('x', content_size));
+    input.push_str("</inner></outer></doc>");
+    let mut lengths = Vec::new();
+    read_xml(
+        input.as_bytes(),
+        &config(input.len() + 1, 16),
+        async |triple| {
+            let Term::Literal(literal) = triple.object() else {
+                panic!("expected XML literal")
+            };
+            lengths.push(literal.lexical().len());
+            Ok::<_, Infallible>(())
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        lengths,
+        [
+            content_size,
+            content_size + r#"<inner datatype="rdf:XMLLiteral" property="dc:title"></inner>"#.len(),
+        ]
+    );
 }
 
 #[tokio::test]
