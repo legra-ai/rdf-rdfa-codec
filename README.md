@@ -19,8 +19,10 @@ A `property` can use `resource` as its IRI value with an explicit named
 endpoints in the order `resource`, `href`, then `src`. The latter two
 resolve as IRI references against the XML base. `content` and `datatype` retain literal precedence.
 Descendant properties of this form keep the subject. Named safe CURIEs such as
-`[ex:item]` expand in `about` and `resource`. Safe CURIEs without a named
-expansion still return an unsupported-input error.
+`[ex:item]` expand in `about` and `resource`. Labelled blank CURIEs such as `[_:item]` and
+`_:item` use the caller-assigned document scope from
+`Config::with_blank_node_scope`. Use a distinct scope for each independent
+document. Missing scopes and unresolved safe CURIEs return a terminal error.
 The [RDFa Core initial context](https://www.w3.org/2011/rdfa-context/rdfa-1.1)
 is embedded. A scoped `vocab` expands unprefixed terms and emits a
 `rdfa:usesVocabulary` statement about the active XML base. An empty
@@ -35,7 +37,7 @@ the document byte limit. A terminal error leaves
 previously accepted triples in the caller's sink.
 
 This subset rejects incomplete relationships,
-implicit typed resources, vocabulary entailment, XML literals, and blank-node subjects.
+implicit typed resources, vocabulary entailment, XML literals, and empty blank-node CURIE references.
 HTML and XHTML host-language processing, RDFa 1.0, and official suite qualification
 remain open. The tests exercise the RDFa Core literal and context rules
 through the public asynchronous reader.
