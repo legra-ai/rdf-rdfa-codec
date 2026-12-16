@@ -366,11 +366,18 @@ where
                 }
                 declaration_seen = true;
             }
-            Event::Comment(_) | Event::PI(_) if xml_fragment.is_some() => {
-                return Err(Error::Unsupported("XML literal descendant markup"));
+            Event::Comment(text) => {
+                check_xml(text.as_ref())?;
+                if let Some(fragment) = &mut xml_fragment {
+                    append_xml_fragment(fragment, &["<!--", text.as_ref(), "-->"])?;
+                }
             }
-            Event::Comment(text) => check_xml(text.as_ref())?,
-            Event::PI(text) => check_xml(text.as_ref())?,
+            Event::PI(text) => {
+                check_xml(text.as_ref())?;
+                if let Some(fragment) = &mut xml_fragment {
+                    append_xml_fragment(fragment, &["<?", text.as_ref(), "?>"])?;
+                }
+            }
             Event::DocType(_) => return Err(Error::Unsupported("DTD")),
             Event::Decl(_) | Event::Empty(_) => return Err(Error::Syntax("unexpected XML event")),
             Event::Eof if root_seen && frames.is_empty() => return Ok(()),

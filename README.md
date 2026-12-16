@@ -54,7 +54,7 @@ Incomplete `rel` and `rev` relationships can complete against each
 child branch, including through elements without RDFa statements. Their
 placeholder blank nodes require a document scope.
 
-This subset rejects vocabulary entailment. Text-only XML literals use shared exclusive XML canonicalization and ignore the content attribute, as prescribed by RDFa Core. CDATA and XML references preserve their character content. Elements, comments, and processing instructions within an XML literal return a typed unsupported error. Element support needs namespace-preserving canonicalization that merges in-scope declarations onto each top-level child.
+This subset rejects vocabulary entailment. XML literals without child elements use shared exclusive XML canonicalization and ignore the content attribute, as prescribed by RDFa Core. CDATA and XML references preserve their character content. Comments and processing instructions are retained in XML literals. Child elements still produce a typed unsupported error. Element support needs namespace-preserving canonicalization that merges in-scope declarations onto each top-level child.
 HTML and XHTML host-language processing and RDFa 1.0 remain open.
 The [pinned XML+RDFa 1.1 qualification](tests/w3c/SOURCE.md) runs all 126
 applicable suite cases. The baseline records 125 matches and one unsupported
