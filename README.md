@@ -41,10 +41,11 @@ The document root can carry `typeof` without `about`. For explicit
 `about` is absent. An explicit `about` still identifies the typed node. Outside relationships,
 `typeof` can describe a resource selected by `resource`, `href`, or `src`.
 For a nested resource-valued property without `about`, its target is typed
-and becomes the subject for descendants.
+and becomes the subject for descendants. The reader also creates a fresh
+blank node for anonymous typed resources when a document scope is supplied.
 
 This subset rejects incomplete relationships,
-implicit typed resources, vocabulary entailment, XML literals, and empty blank-node CURIE references.
+vocabulary entailment, XML literals, and empty blank-node CURIE references.
 HTML and XHTML host-language processing, RDFa 1.0, and official suite qualification
 remain open. The tests exercise the RDFa Core literal and context rules
 through the public asynchronous reader.

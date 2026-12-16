@@ -142,7 +142,7 @@ where
                 }
                 let attrs = attributes(resolver, &element)?;
                 let (mut frame, property_object) =
-                    frame_and_property_object(&frames, &attrs, config)?;
+                    frame_and_property_object(&frames, &attrs, config, reader.buffer_position())?;
                 root_seen = true;
                 let mut property = attrs.property;
                 let explicit_literal = if property_object.is_none() {
@@ -376,6 +376,7 @@ fn frame_and_property_object<E>(
     parents: &[Frame],
     attrs: &Attributes,
     config: &Config,
+    element_end: u64,
 ) -> Result<(Frame, Option<Subject>), Error<E>> {
     let inherited_base = parents
         .iter()
@@ -453,13 +454,22 @@ fn frame_and_property_object<E>(
         }
     };
     let mut property_object = None;
+    let iri_property =
+        attrs.property.is_some() && attrs.content.is_none() && attrs.datatype.is_none();
+    let typed_without_about = attrs.types.is_some() && attrs.about.is_none();
+    let anonymous = || anonymous_resource(config, element_end);
     if attrs.rel.is_some() || attrs.rev.is_some() {
-        let endpoint = endpoint.ok_or(Error::Unsupported("relationship without resource"))?;
-        frame.resource = Some(resolve_endpoint(endpoint)?);
+        let object = match endpoint {
+            Some(endpoint) => resolve_endpoint(endpoint)?,
+            None if typed_without_about => anonymous()?,
+            None => return Err(Error::Unsupported("relationship without resource")),
+        };
+        if typed_without_about && iri_property {
+            property_object = Some(object.clone());
+        }
+        frame.resource = Some(object);
     } else if let Some(endpoint) = endpoint {
-        let iri_valued = attrs.content.is_none() && attrs.datatype.is_none();
-        let typed_without_about = attrs.types.is_some() && attrs.about.is_none();
-        if iri_valued && attrs.property.is_some() {
+        if iri_property {
             let object = resolve_endpoint(endpoint)?;
             if typed_without_about && !parents.is_empty() {
                 frame.resource = Some(object.clone());
@@ -472,9 +482,34 @@ fn frame_and_property_object<E>(
                 "resource without explicit property subject",
             ));
         }
+    } else if typed_without_about {
+        if iri_property {
+            let object = match frame.subject.as_ref() {
+                Some(subject) => subject.clone(),
+                None => {
+                    let blank = anonymous()?;
+                    frame.resource = Some(blank.clone());
+                    blank
+                }
+            };
+            property_object = Some(object);
+        } else if frame.subject.is_none() {
+            frame.subject = Some(anonymous()?);
+        }
     }
     frame.base = base;
     Ok((frame, property_object))
+}
+
+fn anonymous_resource<E>(config: &Config, element_end: u64) -> Result<Subject, Error<E>> {
+    let scope = config.blank_node_scope.as_ref().ok_or(Error::Unsupported(
+        "anonymous resource requires a document scope",
+    ))?;
+    // Start events end at distinct offsets. A space is illegal in an explicit
+    // CURIE reference, so these labels cannot alias labels declared in the input.
+    let blank = BlankNodeId::try_new(scope.clone(), format!("generated {element_end}"))
+        .expect("generated labels are nonempty");
+    Ok(Subject::BlankNode(blank))
 }
 
 fn resource<E>(

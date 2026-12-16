@@ -201,7 +201,7 @@ async fn named_type_statements_share_the_about_subject_with_its_properties() {
 }
 
 #[tokio::test]
-async fn refuses_an_implicit_typed_resource_before_emitting_other_statements() {
+async fn requires_a_scope_before_emitting_an_implicit_typed_resource() {
     let xml = br#"<doc about="urn:parent"><child typeof="foaf:Person" property="foaf:name" content="Lee"/></doc>"#;
     let result = read_xml(xml.as_slice(), &config(4096, 16), async |_| {
         Err("unexpected triple")
@@ -209,7 +209,9 @@ async fn refuses_an_implicit_typed_resource_before_emitting_other_statements() {
     .await;
     assert!(matches!(
         result,
-        Err(Error::Unsupported("typeof without about"))
+        Err(Error::Unsupported(
+            "anonymous resource requires a document scope"
+        ))
     ));
 }
 
@@ -575,4 +577,55 @@ async fn named_typed_resources_follow_the_property_subject_rules() {
         triples[3].object(),
         &Term::Iri(Iri::parse_owned("urn:topic".into()).unwrap())
     );
+}
+
+#[tokio::test]
+async fn anonymous_typed_nodes_are_fresh_and_follow_the_property_subject_rules() {
+    let xml = br#"<doc about="urn:parent">
+        <person typeof="foaf:Person" property="foaf:name" content="Lee"/>
+        <topic typeof="foaf:Document" property="foaf:primaryTopic">
+            <label property="dc:title">Topic</label>
+        </topic>
+        <friend typeof="foaf:Person" rel="foaf:knows" property="dc:relation"/>
+        <explicit about="[_:generated%201]" property="foaf:name" content="Explicit"/>
+        <label property="dc:title">Parent</label>
+    </doc>"#;
+    let scope = Iri::parse_owned("urn:scope".into()).unwrap();
+    let config = config(4096, 16).with_blank_node_scope(scope.clone());
+    let mut triples = Vec::new();
+    read_xml(xml.as_slice(), &config, async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 10);
+    let blank = |index: usize| {
+        let Subject::BlankNode(blank) = triples[index].subject() else {
+            panic!("type subject must be a blank node");
+        };
+        assert_eq!(blank.scope(), &scope);
+        blank
+    };
+    let person = blank(0);
+    let topic = blank(2);
+    let friend = blank(5);
+    let explicit = blank(8);
+    for (left, right) in [
+        (person, topic),
+        (person, friend),
+        (topic, friend),
+        (friend, explicit),
+    ] {
+        assert_ne!(left, right);
+    }
+    assert_eq!(triples[1].subject(), triples[0].subject());
+    assert_eq!(triples[3].object(), &Term::BlankNode(topic.clone()));
+    assert_eq!(triples[4].subject(), triples[2].subject());
+    assert_eq!(triples[6].object(), &Term::BlankNode(friend.clone()));
+    assert_eq!(triples[7].object(), &Term::BlankNode(friend.clone()));
+    let parent = Subject::Iri(Iri::parse_owned("urn:parent".into()).unwrap());
+    for index in [3, 6, 7, 9] {
+        assert_eq!(triples[index].subject(), &parent);
+    }
 }
