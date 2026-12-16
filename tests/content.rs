@@ -444,3 +444,26 @@ async fn named_relationships_use_the_inherited_parent_object() {
     assert_eq!(triples[2].subject(), &subject("urn:second"));
     assert_eq!(triples[3].subject(), &subject("urn:root"));
 }
+
+#[tokio::test]
+async fn named_safe_curies_expand_in_about_and_resource() {
+    let xml = br#"<doc prefix="ex: https://example.org/" about="[ex:subject]">
+      <entry property="dc:relation" resource="[ex:target]"/>
+    </doc>"#;
+    let mut triples = Vec::new();
+    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 1);
+    assert_eq!(
+        triples[0].subject(),
+        &Subject::Iri(Iri::parse_owned("https://example.org/subject".into()).unwrap())
+    );
+    assert_eq!(
+        triples[0].object(),
+        &Term::Iri(Iri::parse_owned("https://example.org/target".into()).unwrap())
+    );
+}

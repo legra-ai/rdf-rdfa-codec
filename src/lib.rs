@@ -468,8 +468,16 @@ fn named_resource<E>(
     parents: &[Frame],
 ) -> Result<Iri<String>, Error<E>> {
     let identifier = value.trim_matches(|c: char| c.is_ascii() && xml_space(c as u8));
-    if identifier.starts_with("_:") || identifier.starts_with('[') {
-        return Err(Error::Unsupported("blank-node or safe-CURIE resource"));
+    if let Some(curie) = identifier.strip_prefix('[') {
+        let curie = curie
+            .strip_suffix(']')
+            .ok_or(Error::Syntax("unclosed RDFa safe CURIE"))?;
+        let value = expanded(curie, std::iter::once(frame).chain(parents.iter().rev()))
+            .ok_or(Error::Unsupported("safe CURIE without a named expansion"))?;
+        return parse_iri(value);
+    }
+    if identifier.starts_with("_:") {
+        return Err(Error::Unsupported("blank-node resource"));
     }
     match expanded(
         identifier,
