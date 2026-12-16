@@ -535,3 +535,44 @@ async fn root_and_relationship_targets_can_be_typed_without_about() {
         &Term::Iri(Iri::parse_owned("http://xmlns.com/foaf/0.1/Person".into()).unwrap())
     );
 }
+
+#[tokio::test]
+async fn named_typed_resources_follow_the_property_subject_rules() {
+    let xml = br#"<doc about="urn:document">
+        <entry typeof="foaf:Person" resource="urn:standalone">
+            <label property="foaf:name">Stand-alone</label>
+        </entry>
+        <link property="foaf:primaryTopic" typeof="foaf:Person" href="urn:topic">
+            <label property="foaf:name">Topic</label>
+        </link>
+        <label typeof="foaf:Document" src="urn:other" property="dc:title" content="Other"/>
+        <label property="dc:title">Document</label>
+    </doc>"#;
+    let mut triples = Vec::new();
+    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    let subject = |iri: &str| Subject::Iri(Iri::parse_owned(iri.to_owned()).unwrap());
+    let type_iri = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+    assert_eq!(triples.len(), 8);
+    for (index, expected, predicate) in [
+        (0, "urn:standalone", type_iri),
+        (1, "urn:standalone", "http://xmlns.com/foaf/0.1/name"),
+        (2, "urn:topic", type_iri),
+        (3, "urn:document", "http://xmlns.com/foaf/0.1/primaryTopic"),
+        (4, "urn:topic", "http://xmlns.com/foaf/0.1/name"),
+        (5, "urn:other", type_iri),
+        (6, "urn:other", "http://purl.org/dc/terms/title"),
+        (7, "urn:document", "http://purl.org/dc/terms/title"),
+    ] {
+        assert_eq!(triples[index].subject(), &subject(expected));
+        assert_eq!(triples[index].predicate().as_str(), predicate);
+    }
+    assert_eq!(
+        triples[3].object(),
+        &Term::Iri(Iri::parse_owned("urn:topic".into()).unwrap())
+    );
+}
