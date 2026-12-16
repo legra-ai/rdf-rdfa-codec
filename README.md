@@ -44,8 +44,11 @@ For a nested resource-valued property without `about`, its target is typed
 and becomes the subject for descendants. The reader also creates a fresh
 blank node for anonymous typed resources when a document scope is supplied.
 
-This subset rejects incomplete relationships,
-vocabulary entailment, XML literals, and empty blank-node CURIE references.
+Incomplete `rel` and `rev` relationships can complete against each
+child branch, including through elements without RDFa statements. Their
+placeholder blank nodes require a document scope.
+
+This subset rejects vocabulary entailment, XML literals, and empty blank-node CURIE references.
 HTML and XHTML host-language processing, RDFa 1.0, and official suite qualification
 remain open. The tests exercise the RDFa Core literal and context rules
 through the public asynchronous reader.

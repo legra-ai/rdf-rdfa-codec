@@ -88,6 +88,13 @@ struct Frame {
     language: Option<Option<LanguageTag>>,
     prefixes: Vec<(String, String)>,
     pending: Option<PendingLiteral>,
+    incomplete: Option<IncompleteRelationships>,
+    skip_element: bool,
+}
+
+struct IncompleteRelationships {
+    rel: Option<String>,
+    rev: Option<String>,
 }
 
 struct PendingLiteral {
@@ -203,23 +210,38 @@ where
                         .map_err(Error::Sink)?;
                     }
                 }
-                if let Some(resource) = frames.last().and_then(|frame| frame.resource.as_ref()) {
-                    let subject = current_subject(&frames);
-                    for (source, predicates, target) in [
-                        (subject, attrs.rel.as_deref(), resource),
-                        (resource, attrs.rev.as_deref(), subject),
-                    ] {
-                        for predicate in predicates.into_iter().flat_map(tokens) {
-                            let predicate = property_iri(predicate, &frames)?;
-                            sink(Triple::new(
-                                source.clone(),
-                                predicate,
-                                resource_term(target.clone()),
-                            ))
-                            .await
-                            .map_err(Error::Sink)?;
-                        }
-                    }
+                let (current, parents) = frames.split_last().expect("current element frame");
+                if let Some(resource) = &current.resource
+                    && current.incomplete.is_none()
+                {
+                    emit_relationships(
+                        &frames,
+                        current_subject(&frames),
+                        resource,
+                        attrs.rel.as_deref(),
+                        attrs.rev.as_deref(),
+                        &mut sink,
+                    )
+                    .await?;
+                }
+                if !current.skip_element
+                    && let Some((index, parent)) = parents
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .find(|(_, frame)| !frame.skip_element)
+                    && let Some(incomplete) = &parent.incomplete
+                {
+                    let context = &parents[..=index];
+                    emit_relationships(
+                        context,
+                        current_subject(context),
+                        current_subject(&frames),
+                        incomplete.rel.as_deref(),
+                        incomplete.rev.as_deref(),
+                        &mut sink,
+                    )
+                    .await?;
                 }
                 if let (Some(properties), Some(object)) = (property, property_object) {
                     emit_property(&frames, &properties, resource_term(object), &mut sink).await?;
@@ -462,7 +484,13 @@ fn frame_and_property_object<E>(
         let object = match endpoint {
             Some(endpoint) => resolve_endpoint(endpoint)?,
             None if typed_without_about => anonymous()?,
-            None => return Err(Error::Unsupported("relationship without resource")),
+            None => {
+                frame.incomplete = Some(IncompleteRelationships {
+                    rel: attrs.rel.clone(),
+                    rev: attrs.rev.clone(),
+                });
+                anonymous()?
+            }
         };
         if typed_without_about && iri_property {
             property_object = Some(object.clone());
@@ -497,6 +525,8 @@ fn frame_and_property_object<E>(
             frame.subject = Some(anonymous()?);
         }
     }
+    frame.skip_element =
+        frame.subject.is_none() && frame.resource.is_none() && attrs.property.is_none();
     frame.base = base;
     Ok((frame, property_object))
 }
@@ -574,6 +604,32 @@ fn current_subject(frames: &[Frame]) -> &Subject {
                 .find_map(|frame| frame.resource.as_ref().or(frame.subject.as_ref()))
         })
         .expect("document frame establishes an RDFa subject")
+}
+
+async fn emit_relationships<F, E>(
+    context: &[Frame],
+    subject: &Subject,
+    resource: &Subject,
+    rel: Option<&str>,
+    rev: Option<&str>,
+    sink: &mut F,
+) -> Result<(), Error<E>>
+where
+    F: AsyncFnMut(Triple) -> Result<(), E>,
+{
+    for (source, predicates, target) in [(subject, rel, resource), (resource, rev, subject)] {
+        for predicate in predicates.into_iter().flat_map(tokens) {
+            let predicate = property_iri(predicate, context)?;
+            sink(Triple::new(
+                source.clone(),
+                predicate,
+                resource_term(target.clone()),
+            ))
+            .await
+            .map_err(Error::Sink)?;
+        }
+    }
+    Ok(())
 }
 
 async fn emit_literals<F, E>(
