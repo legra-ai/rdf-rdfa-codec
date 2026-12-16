@@ -24,7 +24,8 @@ Descendant properties of this form keep the subject. Named safe CURIEs such as
 `Config::with_blank_node_scope`. Use a distinct scope for each independent
 document. The empty reference `_:` names one blank node in that document.
 Prefix declarations accept Unicode XML NCNames. XML namespace bindings are
-normalized before RDFa expansion and qualified-attribute dispatch. Missing scopes and unresolved safe CURIEs return a terminal error.
+normalized before RDFa expansion and qualified-attribute dispatch. Blank-node references require a document scope. An unresolved safe CURIE
+in `about` or `resource` contributes no resource.
 The [RDFa Core initial context](https://www.w3.org/2011/rdfa-context/rdfa-1.1)
 is embedded. A scoped `vocab` expands unprefixed terms and emits a
 `rdfa:usesVocabulary` statement about the active XML base. An empty
@@ -55,7 +56,7 @@ placeholder blank nodes require a document scope.
 This subset rejects vocabulary entailment and XML literals.
 HTML and XHTML host-language processing and RDFa 1.0 remain open.
 The [pinned XML+RDFa 1.1 qualification](tests/w3c/SOURCE.md) runs all 126
-applicable suite cases. The baseline records 114 matches, 10 unsupported
+applicable suite cases. The baseline records 120 matches, four unsupported
 inputs, and two parser failures, with no wrong ASK results. The tests exercise the RDFa Core literal and context rules
 through the public asynchronous reader.
 

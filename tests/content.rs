@@ -869,3 +869,29 @@ async fn standalone_endpoints_establish_subjects_for_pending_edges_and_descendan
     }
     assert_eq!(triples[0].object(), &Term::Iri(iri("urn:image")));
 }
+
+#[tokio::test]
+async fn ignored_safe_curies_do_not_mask_inherited_subjects_or_valid_endpoints() {
+    let xml = br#"<doc about="[unknown:root]" rel="dc:relation" resource="[]" href="urn:target"
+        typeof="foaf:Person">
+        <label about="[unknown:child]" property="dc:title">Inherited target</label>
+        <entry resource="[unknown:other]" href="urn:other" property="dc:relation"/>
+    </doc>"#;
+    let mut triples = Vec::new();
+    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 4);
+    let iri = |value: &str| Iri::parse_owned(value.to_owned()).unwrap();
+    assert_eq!(triples[0].subject(), &Subject::Iri(iri("urn:target")));
+    assert_eq!(
+        triples[1].subject(),
+        &Subject::Iri(iri("https://example.org/doc"))
+    );
+    assert_eq!(triples[1].object(), &Term::Iri(iri("urn:target")));
+    assert_eq!(triples[2].subject(), &Subject::Iri(iri("urn:target")));
+    assert_eq!(triples[3].object(), &Term::Iri(iri("urn:other")));
+}
