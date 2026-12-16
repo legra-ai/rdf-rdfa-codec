@@ -16,11 +16,11 @@ pub(crate) fn resource_term(resource: Subject) -> Term {
         Subject::Extension(never) => match never {},
     }
 }
-pub(crate) fn literal<E>(
+pub(crate) fn literal(
     content: String,
     datatype: Option<Iri<String>>,
     frames: &[Frame],
-) -> Result<Literal, Error<E>> {
+) -> Result<Literal, Error> {
     if let Some(iri) = datatype {
         return Literal::typed(content, iri).map_err(|_| Error::Syntax("invalid literal metadata"));
     }
@@ -34,11 +34,11 @@ pub(crate) fn literal<E>(
     })
 }
 
-pub(crate) fn term_or_iri<E>(
+pub(crate) fn term_or_iri(
     token: &str,
     frames: &[Frame],
     host: Host,
-) -> Result<Option<Iri<String>>, Error<E>> {
+) -> Result<Option<Iri<String>>, Error> {
     if token.starts_with("_:") || token.starts_with('[') {
         return Ok(None);
     }
@@ -83,18 +83,18 @@ pub(crate) fn expanded<'a>(token: &str, frames: impl Iterator<Item = &'a Frame>)
     Some(format!("{namespace}{reference}"))
 }
 
-pub(crate) fn expanded_iri<E>(value: String, base: &Iri<String>) -> Result<Iri<String>, Error<E>> {
+pub(crate) fn expanded_iri(value: String, base: &Iri<String>) -> Result<Iri<String>, Error> {
     match Iri::parse_owned(value) {
         Ok(iri) => Ok(iri),
         Err((_, reference)) => resolve(&reference, base),
     }
 }
 
-pub(crate) fn parse_iri<E>(value: String) -> Result<Iri<String>, Error<E>> {
+pub(crate) fn parse_iri(value: String) -> Result<Iri<String>, Error> {
     Iri::parse_owned(value).map_err(|_| Error::Syntax("invalid RDF IRI"))
 }
 
-pub(crate) fn resolve<E>(reference: &str, base: &Iri<String>) -> Result<Iri<String>, Error<E>> {
+pub(crate) fn resolve(reference: &str, base: &Iri<String>) -> Result<Iri<String>, Error> {
     IriRef::parse(reference)
         .map_err(|_| Error::Syntax("invalid IRI reference"))?
         .resolve_against(base)
@@ -114,7 +114,7 @@ pub(crate) fn xml_char(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')
 }
 
-pub(crate) fn check_xml<E>(text: &str) -> Result<(), Error<E>> {
+pub(crate) fn check_xml(text: &str) -> Result<(), Error> {
     if text.chars().all(xml_char) {
         Ok(())
     } else {

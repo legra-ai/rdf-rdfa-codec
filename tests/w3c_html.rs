@@ -3,7 +3,6 @@
 mod support;
 
 use std::collections::BTreeMap;
-use std::convert::Infallible;
 use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
@@ -11,7 +10,7 @@ use oxigraph::io::{RdfFormat, RdfParser};
 use oxigraph::model::Term;
 use oxigraph::sparql::{QueryResults, SparqlEvaluator};
 use oxigraph::store::Store;
-use rdf_rdfa_codec::{ByteLimit, Config, Error, read_html, read_xhtml, read_xhtml1};
+use rdf_rdfa_codec::{ByteLimit, Config, Error, HtmlReader, Xhtml1Reader, XhtmlReader};
 use regex::Regex;
 use serde_json::Value;
 use support::{evaluate, insert};
@@ -116,14 +115,22 @@ impl Suite {
     }
 
     async fn read(self, document: &[u8], config: &Config, graph: &Store) -> Result<(), String> {
-        let sink = async |triple| {
-            insert(graph, &triple);
-            Ok::<_, Infallible>(())
-        };
-        let result = match self {
-            Self::Html5 => read_html(document, config, sink).await,
-            Self::Xhtml5 => read_xhtml(document, config, sink).await,
-            Self::Xhtml1 => read_xhtml1(document, config, sink).await,
+        macro_rules! load {
+            ($reader:expr) => {{
+                let mut reader = $reader;
+                loop {
+                    match reader.next().await {
+                        Ok(Some(triple)) => insert(graph, &triple),
+                        Ok(None) => break Ok(()),
+                        Err(error) => break Err(error),
+                    }
+                }
+            }};
+        }
+        let result: Result<(), Error> = match self {
+            Self::Html5 => load!(HtmlReader::new(document, config)),
+            Self::Xhtml5 => load!(XhtmlReader::new(document, config)),
+            Self::Xhtml1 => load!(Xhtml1Reader::new(document, config)),
         };
         result.map_err(|error| match error {
             Error::Unsupported(reason) => format!("unsupported: {reason}"),

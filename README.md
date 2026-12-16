@@ -4,7 +4,7 @@ Extract RDF embedded in HTML and XML. Target [RDFa Core 1.1, Third Edition](http
 
 ## XML+RDFa reader
 
-`read_xml` extracts `property` literal statements from UTF-8 XML 1.0 input.
+`XmlReader` extracts `property` literal statements from UTF-8 XML 1.0 input.
 It uses `content` when present and otherwise concatenates descendant text
 in document order. It resolves IRI subjects and inherits `xml:base`,
 `xml:lang`, and prefix mappings. It supports plain, language-tagged, and
@@ -34,12 +34,21 @@ is embedded. A scoped `vocab` expands unprefixed terms and emits a
 no IRI, so it does not suppress other tokens in the same attribute. Parsing does not fetch
 external resources.
 
-The reader takes a Tokio `AsyncRead`, a `ByteLimit` for the document, a
-nesting limit, and an async triple consumer. It awaits each consumer call before
-processing another triple, with up to 8 KiB of input read-ahead. XML token
-size and the shared buffer for open text-valued properties are bounded by
-the document byte limit. A terminal error leaves
-previously accepted triples in the caller's sink.
+Every reader is a pull reader. It takes a Tokio `AsyncRead` and a `Config`
+with a `ByteLimit` for the document and a nesting limit, and hands out one
+statement per `next().await`. Input is read only while the caller awaits
+`next`, at most one 8 KiB buffer ahead, so a caller that stops pulling stops
+the reads. Each parser event's statements are handed out before the next
+event is read. XML token size and the shared buffer for open text-valued
+properties are bounded by the document byte limit. An error ends the
+document; later calls return `None`.
+
+```rust,ignore
+let mut reader = XmlReader::new(source, &config);
+while let Some(triple) = reader.next().await? {
+    // use the statement
+}
+```
 
 The document root can carry `typeof` without `about`. For explicit
 `rel` and `rev` relationships, `typeof` describes the target when
@@ -79,9 +88,9 @@ pass through the XML wrapper. Two also require exact expected graph equality.
 
 ## HTML+RDFa and XHTML+RDFa readers
 
-`read_html` reads HTML+RDFa 1.1 in the HTML syntax. `read_xhtml` reads the
-XML syntax of HTML+RDFa 1.1, and `read_xhtml1` reads XHTML+RDFa 1.1. They
-take the same arguments as `read_xml` and run the same RDFa Core
+`HtmlReader` reads HTML+RDFa 1.1 in the HTML syntax. `XhtmlReader` reads the
+XML syntax of HTML+RDFa 1.1, and `Xhtml1Reader` reads XHTML+RDFa 1.1. They
+take the same arguments as `XmlReader` and run the same RDFa Core
 processing with these host-language rules:
 
 - `<base href>` sets the document base. Its fragment is dropped, and
@@ -97,7 +106,11 @@ processing with these host-language rules:
   IRI values.
 - In HTML+RDFa, a resource that has an `rdfa:copy` link to an
   `rdfa:Pattern` receives the pattern's statements. Referenced patterns and
-  their `rdfa:copy` links are removed. Unreferenced patterns stay.
+  their `rdfa:copy` links are removed. Unreferenced patterns stay. Copying
+  runs in the single extraction pass: a resource is a pattern from its
+  `rdfa:Pattern` type statement onwards, so its later statements and every
+  `rdfa:copy` link are held back and released when the document ends.
+  Statements about a pattern made before its type statement pass through.
 - XHTML+RDFa 1.1 adds the XHTML vocabulary terms, such as `next` and
   `stylesheet`, to the initial context. HTML+RDFa uses the RDFa Core
   initial context.
@@ -105,9 +118,9 @@ processing with these host-language rules:
 
 HTML parsing can move nodes across subject scopes through foster
 parenting, implied elements and the adoption agency algorithm. A single
-event pass cannot see those moves, so `read_html` first builds the
+event pass cannot see those moves, so `HtmlReader` first builds the
 complete tree with the [html5ever](https://crates.io/crates/html5ever)
-HTML5 tree builder. RDFa processing then reads a namespace-well-formed XML
+HTML5 tree builder, fed from the source in 8 KiB slices. RDFa processing then reads a namespace-well-formed XML
 view of that tree, serialized one node at a time. Attributes without an
 XML form are left out of that view, and so are XLink attributes. Element
 names or characters without an XML form make the document unsupported.
@@ -117,9 +130,11 @@ read. `Config::with_node_limit` takes a `NodeLimit` that caps the settled
 tree, counting elements, text runs and comments, including implied
 elements and clones. The default is 65,536 nodes. The tree builder
 receives input in 8 KiB slices and stops when the tree passes the limit.
-The XHTML readers keep the input bytes so that `<base>` applies to the
-whole document. Property copying replays the same document a second time.
-Retained pattern statements are charged against the byte limit. A reader
+The XHTML readers read the document head ahead, up to the first `<base>`,
+the end of `head` or the first other child of the root, so that `<base>`
+applies to the whole document; a `<base>` outside the head is not honoured.
+The rest of the document is read on demand. Held-back pattern statements and
+`rdfa:copy` links are charged against the byte limit. A reader
 holds one document and releases it before it returns, so memory does not
 accumulate across documents.
 

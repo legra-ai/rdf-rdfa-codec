@@ -2,9 +2,9 @@
 
 use rdf_reasoning::RdfXmlCanonicalError;
 
-/// A terminal input, extraction, or sink failure.
+/// A terminal input, or extraction failure.
 #[derive(Debug, thiserror::Error)]
-pub enum Error<E> {
+pub enum Error {
     #[error("XML parsing failed: {0}")]
     Xml(#[from] quick_xml::Error),
     #[error("input reading failed: {0}")]
@@ -23,27 +23,6 @@ pub enum Error<E> {
     Unsupported(&'static str),
     #[error("invalid XML+RDFa input: {0}")]
     Syntax(&'static str),
-    #[error("triple consumer rejected a statement")]
-    Sink(E),
     #[error("XML literal canonicalization failed: {0}")]
     XmlLiteral(#[from] RdfXmlCanonicalError),
-}
-
-impl<E> Error<E> {
-    /// Replace a sink failure, keeping every other failure.
-    pub(crate) fn flatten_sink<G>(self, sink: impl FnOnce(E) -> Error<G>) -> Error<G> {
-        match self {
-            Self::Sink(error) => sink(error),
-            Self::Xml(error) => Error::Xml(error),
-            Self::Io(error) => Error::Io(error),
-            Self::InputLimit { limit } => Error::InputLimit { limit },
-            Self::DepthLimit { limit } => Error::DepthLimit { limit },
-            Self::NodeLimit { limit } => Error::NodeLimit { limit },
-            Self::ListLimit { limit } => Error::ListLimit { limit },
-            Self::PatternLimit { limit } => Error::PatternLimit { limit },
-            Self::Unsupported(reason) => Error::Unsupported(reason),
-            Self::Syntax(reason) => Error::Syntax(reason),
-            Self::XmlLiteral(error) => Error::XmlLiteral(error),
-        }
-    }
 }

@@ -1,9 +1,8 @@
-use std::convert::Infallible;
 use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
 use rdf_rdfa_codec::{
-    ByteLimit, Config, Error, NodeLimit, read_html, read_xhtml, read_xhtml1, read_xml,
+    ByteLimit, Config, Error, HtmlReader, NodeLimit, Xhtml1Reader, XhtmlReader, XmlReader,
 };
 use rdf_structural_model::{LanguageTag, Literal, Subject, Term, Triple};
 
@@ -18,13 +17,12 @@ fn config(bytes: usize) -> Config {
     .with_blank_node_scope(Iri::parse_owned(DOC.to_owned()).unwrap())
 }
 
-async fn html(document: &str, config: &Config) -> Result<Vec<Triple>, Error<Infallible>> {
+async fn html(document: &str, config: &Config) -> Result<Vec<Triple>, Error> {
+    let mut reader = HtmlReader::new(document.as_bytes(), config);
     let mut triples = Vec::new();
-    read_html(document.as_bytes(), config, async |triple| {
+    while let Some(triple) = reader.next().await? {
         triples.push(triple);
-        Ok(())
-    })
-    .await?;
+    }
     Ok(triples)
 }
 
@@ -209,23 +207,19 @@ async fn link_types_beside_property_are_ignored() {
 async fn xhtml_vocabulary_terms_belong_to_xhtml1_only() {
     let document = br#"<html xmlns="http://www.w3.org/1999/xhtml"><body><a rel="next" href="n">n</a></body></html>"#;
     let mut xhtml1 = Vec::new();
-    read_xhtml1(document.as_slice(), &config(4096), async |triple| {
+    let mut reader = Xhtml1Reader::new(document.as_slice(), &config(4096));
+    while let Some(triple) = reader.next().await.unwrap() {
         xhtml1.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(
         xhtml1[0].predicate().as_str(),
         "http://www.w3.org/1999/xhtml/vocab#next"
     );
     let mut xhtml5 = Vec::new();
-    read_xhtml(document.as_slice(), &config(4096), async |triple| {
+    let mut reader = XhtmlReader::new(document.as_slice(), &config(4096));
+    while let Some(triple) = reader.next().await.unwrap() {
         xhtml5.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert!(xhtml5.is_empty(), "{xhtml5:?}");
 }
 
@@ -244,11 +238,39 @@ async fn typed_head_and_body_describe_the_document() {
 async fn the_xml_host_keeps_core_rules() {
     let document = br#"<doc><time property="dc:date" datetime="2012-03-18">x</time></doc>"#;
     let mut triples = Vec::new();
-    read_xml(document.as_slice(), &config(4096), async |triple| {
+    let mut reader = XmlReader::new(document.as_slice(), &config(4096));
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(triples[0].object(), &Term::Literal(Literal::string("x")));
+}
+
+#[tokio::test]
+async fn xhtml_reads_only_the_head_ahead_of_the_first_statement() {
+    let mut document = br#"<html xmlns="http://www.w3.org/1999/xhtml"><head><base href="https://example.org/based/"/></head><body><p about="s" property="dc:title">T</p>"#.to_vec();
+    document.resize(40_000, b' ');
+    document.extend_from_slice(b"</body></html>");
+    let mut source = document.as_slice();
+    {
+        let options = config(64_000);
+        let mut reader = XhtmlReader::new(&mut source, &options);
+        let triple = reader.next().await.unwrap().unwrap();
+        assert_eq!(
+            triple.subject(),
+            &Subject::Iri(iri("https://example.org/based/s"))
+        );
+    }
+    assert_eq!(document.len() - source.len(), 8192);
+}
+
+#[tokio::test]
+async fn a_failed_reader_yields_no_further_statements() {
+    let options = config(4096);
+    let mut reader = XmlReader::new(
+        br#"<doc about="urn:s" property="dc:title" content="x"><"#.as_slice(),
+        &options,
+    );
+    assert!(reader.next().await.unwrap().is_some());
+    assert!(reader.next().await.is_err());
+    assert!(reader.next().await.unwrap().is_none());
 }

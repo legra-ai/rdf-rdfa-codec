@@ -1,0 +1,100 @@
+//! The pull loop shared by every reader.
+
+use rdf_structural_model::Triple;
+use tokio::io::AsyncRead;
+
+use crate::Error;
+use crate::copy::{DeferredCopies, PatternCopier};
+use crate::outbox::Outbox;
+use crate::xml_reader::XmlEvents;
+
+/// Where a document's extraction stands.
+enum Stage {
+    /// Reading parser events.
+    Events,
+    /// Draining the statements of the final parser event.
+    Ending,
+    /// Releasing the statements held back for `rdfa:copy`.
+    Deferred(Box<DeferredCopies>),
+    /// The document has ended or failed.
+    Done,
+}
+
+/// Turns parser events into statements, one per pull.
+pub(crate) struct Extraction<R> {
+    events: XmlEvents<R>,
+    out: Outbox,
+    copier: Option<PatternCopier>,
+    stage: Stage,
+}
+
+impl<R: AsyncRead + Unpin> Extraction<R> {
+    pub(crate) fn new(events: XmlEvents<R>) -> Self {
+        Self::with_copier(events, None)
+    }
+
+    /// Extraction that expands `rdfa:copy` links to `rdfa:Pattern` resources.
+    pub(crate) fn with_copier(events: XmlEvents<R>, copier: Option<PatternCopier>) -> Self {
+        Self {
+            events,
+            out: Outbox::default(),
+            copier,
+            stage: Stage::Events,
+        }
+    }
+
+    /// The next statement, or `None` once the document has ended.
+    pub(crate) async fn next(&mut self) -> Result<Option<Triple>, Error> {
+        let result = self.advance().await;
+        if result.is_err() {
+            self.stage = Stage::Done;
+        }
+        result
+    }
+
+    async fn advance(&mut self) -> Result<Option<Triple>, Error> {
+        loop {
+            match &mut self.stage {
+                Stage::Events => {
+                    if let Some(triple) = self.routed()? {
+                        return Ok(Some(triple));
+                    }
+                    if !self.events.step(&mut self.out).await? {
+                        self.stage = Stage::Ending;
+                    }
+                }
+                Stage::Ending => {
+                    if let Some(triple) = self.routed()? {
+                        return Ok(Some(triple));
+                    }
+                    self.stage = match self.copier.take() {
+                        Some(copier) => Stage::Deferred(Box::new(copier.finish())),
+                        None => Stage::Done,
+                    };
+                }
+                Stage::Deferred(deferred) => {
+                    let next = deferred.next();
+                    if next.is_none() {
+                        self.stage = Stage::Done;
+                    }
+                    return Ok(next);
+                }
+                Stage::Done => return Ok(None),
+            }
+        }
+    }
+
+    /// The next produced statement that is not held back for copying.
+    fn routed(&mut self) -> Result<Option<Triple>, Error> {
+        while let Some(triple) = self.out.pop() {
+            let triple = match &mut self.copier {
+                Some(copier) => copier.route(triple)?,
+                None => Some(triple),
+            };
+            if triple.is_some() {
+                return Ok(triple);
+            }
+        }
+        Ok(None)
+    }
+}

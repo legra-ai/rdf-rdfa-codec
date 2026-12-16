@@ -1,0 +1,106 @@
+//! The XHTML document head, read ahead so that `<base>` applies throughout.
+
+use std::io;
+use std::pin::Pin;
+use std::task::{Context, Poll};
+
+use quick_xml::events::Event;
+use quick_xml::name::ResolveResult;
+use quick_xml::{NsReader, XmlVersion};
+use tokio::io::{AsyncRead, BufReader, ReadBuf};
+
+const XHTML: &str = "http://www.w3.org/1999/xhtml";
+const READ_AHEAD: usize = 8192;
+
+/// A source that keeps a copy of every byte read through it.
+///
+/// bounded: it records only while the head is read ahead, and the head is
+/// capped by the document byte limit, which the caller applies upstream.
+struct Recording<R> {
+    source: R,
+    recorded: Vec<u8>,
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for Recording<R> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let start = buffer.filled().len();
+        let poll = Pin::new(&mut self.source).poll_read(context, buffer);
+        if let Poll::Ready(Ok(())) = poll {
+            let read = buffer.filled()[start..].to_vec();
+            self.recorded.extend_from_slice(&read);
+        }
+        poll
+    }
+}
+
+/// The bytes read ahead up to the end of the document head.
+pub(crate) struct Head<R> {
+    /// Every byte taken from the source while looking for `<base>`.
+    pub(crate) bytes: Vec<u8>,
+    /// The rest of the source, still unread.
+    pub(crate) rest: R,
+    /// The `href` of the first XHTML `<base>` element in the head.
+    pub(crate) base: Option<String>,
+}
+
+impl<R: AsyncRead + Unpin> Head<R> {
+    /// Read `source` up to the first `<base>`, the end of `head` or the
+    /// first other child of the root element, whichever comes first.
+    ///
+    /// Malformed input ends the read-ahead without a base; the extraction
+    /// pass that follows reports the error.
+    pub(crate) async fn read(source: R) -> Self {
+        let recording = Recording {
+            source,
+            recorded: Vec::new(),
+        };
+        let mut reader = NsReader::from_reader(BufReader::with_capacity(READ_AHEAD, recording));
+        let mut buffer = Vec::new();
+        let mut depth = 0_usize;
+        let base = loop {
+            buffer.clear();
+            let Ok(event) = reader.read_resolved_event_into_async(&mut buffer).await else {
+                break None;
+            };
+            let (namespace, event) = event;
+            let xhtml = matches!(namespace, ResolveResult::Bound(ns) if ns.0 == XHTML);
+            let (element, opens) = match &event {
+                Event::Start(element) => (element, true),
+                Event::Empty(element) => (element, false),
+                Event::End(element) => {
+                    if depth <= 2 && xhtml && element.local_name().as_ref() == "head" {
+                        break None;
+                    }
+                    depth = depth.saturating_sub(1);
+                    continue;
+                }
+                Event::Eof => break None,
+                _ => continue,
+            };
+            let name = element.local_name();
+            if xhtml && name.as_ref() == "base" {
+                if let Some(href) = element.try_get_attribute("href").ok().flatten() {
+                    break href
+                        .normalized_value(XmlVersion::Explicit1_0)
+                        .ok()
+                        .map(|value| value.into_owned());
+                }
+            } else if depth == 1 && !(xhtml && name.as_ref() == "head") {
+                break None;
+            }
+            if opens {
+                depth += 1;
+            }
+        };
+        let recording = reader.into_inner().into_inner();
+        Self {
+            bytes: recording.recorded,
+            rest: recording.source,
+            base,
+        }
+    }
+}

@@ -8,90 +8,75 @@ use crate::Error;
 use crate::frame::{Frame, current_subject};
 use crate::host::Host;
 use crate::lists::Lists;
+use crate::outbox::Outbox;
 use crate::terms::{literal, resource_term, term_or_iri, tokens};
 
-pub(crate) async fn append_list_values<F, E>(
+pub(crate) fn append_list_values(
     frames: &[Frame],
     owner: usize,
     predicates: Option<&str>,
     object: &Term,
-    lists: &mut Lists<'_>,
+    lists: &mut Lists,
     host: Host,
-    sink: &mut F,
-) -> Result<(), Error<E>>
-where
-    F: AsyncFnMut(Triple) -> Result<(), E>,
-{
+    out: &mut Outbox,
+) -> Result<(), Error> {
     for predicate in predicates.into_iter().flat_map(tokens) {
         if let Some(predicate) = term_or_iri(predicate, frames, host)? {
-            lists.append(owner, predicate, object.clone(), sink).await?;
+            lists.append(owner, predicate, object.clone(), out)?;
         }
     }
     Ok(())
 }
 
-pub(crate) async fn emit_relationships<F, E>(
+pub(crate) fn emit_relationships(
     context: &[Frame],
     subject: &Subject,
     resource: &Subject,
     rel: Option<&str>,
     rev: Option<&str>,
     host: Host,
-    sink: &mut F,
-) -> Result<(), Error<E>>
-where
-    F: AsyncFnMut(Triple) -> Result<(), E>,
-{
+    out: &mut Outbox,
+) -> Result<(), Error> {
     for (source, predicates, target) in [(subject, rel, resource), (resource, rev, subject)] {
         for predicate in predicates.into_iter().flat_map(tokens) {
             let Some(predicate) = term_or_iri(predicate, context, host)? else {
                 continue;
             };
-            sink(Triple::new(
+            out.push(Triple::new(
                 source.clone(),
                 predicate,
                 resource_term(target.clone()),
-            ))
-            .await
-            .map_err(Error::Sink)?;
+            ));
         }
     }
     Ok(())
 }
 
-pub(crate) async fn emit_literals<F, E>(
+pub(crate) fn emit_literals(
     frames: &[Frame],
     properties: &str,
     datatype: Option<Iri<String>>,
     content: String,
     host: Host,
-    sink: &mut F,
-) -> Result<(), Error<E>>
-where
-    F: AsyncFnMut(Triple) -> Result<(), E>,
-{
+    out: &mut Outbox,
+) -> Result<(), Error> {
     let object = Term::Literal(literal(content, datatype, frames)?);
-    emit_property(frames, properties, object, host, sink).await
+    emit_property(frames, properties, object, host, out)
 }
 
-pub(crate) async fn emit_property<F, E>(
+pub(crate) fn emit_property(
     frames: &[Frame],
     properties: &str,
     object: Term,
     host: Host,
-    sink: &mut F,
-) -> Result<(), Error<E>>
-where
-    F: AsyncFnMut(Triple) -> Result<(), E>,
-{
+    out: &mut Outbox,
+) -> Result<(), Error> {
     let subject = current_subject(frames);
     for predicate in tokens(properties) {
         let Some(predicate) = term_or_iri(predicate, frames, host)? else {
             continue;
         };
-        sink(Triple::new(subject.clone(), predicate, object.clone()))
-            .await
-            .map_err(Error::Sink)?;
+        out.push(Triple::new(subject.clone(), predicate, object.clone()));
     }
     Ok(())
 }
