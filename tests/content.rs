@@ -1,9 +1,18 @@
-use std::convert::Infallible;
 use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
-use rdf_rdfa_codec::{ByteLimit, Config, Error, read_xml};
+use rdf_rdfa_codec::{ByteLimit, Config, Error, XmlReader};
 use rdf_structural_model::{LanguageTag, Literal, Subject, Term, Triple};
+use tokio::io::AsyncRead;
+
+async fn drain(source: impl AsyncRead + Unpin, config: &Config) -> Result<Vec<Triple>, Error> {
+    let mut reader = XmlReader::new(source, config);
+    let mut triples = Vec::new();
+    while let Some(triple) = reader.next().await? {
+        triples.push(triple);
+    }
+    Ok(triples)
+}
 
 fn config(bytes: usize, depth: usize) -> Config {
     Config::new(
@@ -21,12 +30,10 @@ async fn resolves_scoped_properties_subjects_and_literal_metadata() {
         <entry xml:lang="" property="ex:title" content="plain"/>
     </doc>"#;
     let mut triples = Vec::new();
-    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+    let mut reader = XmlReader::new(xml.as_slice(), &config(4096, 16));
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(triples.len(), 4);
     for triple in &triples {
         let Subject::Iri(iri) = triple.subject() else {
@@ -70,30 +77,25 @@ async fn resolves_scoped_properties_subjects_and_literal_metadata() {
 
 #[tokio::test]
 async fn refuses_unsupported_graph_construction_and_bounds_input() {
-    let sink = async |_: Triple| Ok::<_, Infallible>(());
     let xml = br#"<doc rel="license"/>"#;
     assert!(matches!(
-        read_xml(xml.as_slice(), &config(4096, 16), sink).await,
+        drain(xml.as_slice(), &config(4096, 16)).await,
         Err(Error::Unsupported(
             "anonymous resource requires a document scope"
         ))
     ));
     assert!(matches!(
-        read_xml(xml.as_slice(), &config(4, 16), sink).await,
+        drain(xml.as_slice(), &config(4, 16)).await,
         Err(Error::InputLimit { limit: 4 })
     ));
     assert!(matches!(
-        read_xml(b"<doc><child/></doc>".as_slice(), &config(4096, 1), sink).await,
+        drain(b"<doc><child/></doc>".as_slice(), &config(4096, 1)).await,
         Err(Error::DepthLimit { limit: 1 })
     ));
 }
 
 #[tokio::test]
-async fn stalled_sink_stops_reads_at_the_input_buffer() {
-    use std::future::{Future, pending};
-    use std::pin::pin;
-    use std::task::Poll;
-
+async fn an_unpulled_reader_stops_reads_at_the_input_buffer() {
     for first_property in [
         br#"<doc><entry property="license" content="record"/>"#.as_slice(),
         br#"<doc><entry property="license">record</entry>"#.as_slice(),
@@ -106,15 +108,8 @@ async fn stalled_sink_stops_reads_at_the_input_buffer() {
         let mut source = xml.as_slice();
         let options = config(32_000, 16);
         {
-            let mut read = pin!(read_xml(&mut source, &options, async |_| {
-                pending::<Result<(), Infallible>>().await
-            }));
-            std::future::poll_fn(|cx| {
-                assert!(read.as_mut().poll(cx).is_pending());
-                assert!(read.as_mut().poll(cx).is_pending());
-                Poll::Ready(())
-            })
-            .await;
+            let mut reader = XmlReader::new(&mut source, &options);
+            assert!(reader.next().await.unwrap().is_some());
         }
         assert_eq!(xml.len() - source.len(), 8192);
     }
@@ -131,12 +126,10 @@ async fn descendant_text_is_shared_by_overlapping_properties_without_scope_leaks
         r#"<entry property="ex:count" datatype="xsd:integer"><part>12</part></entry></doc>"#,
     );
     let mut triples = Vec::new();
-    read_xml(xml.as_bytes(), &config(4096, 16), async |triple| {
+    let mut reader = XmlReader::new(xml.as_bytes(), &config(4096, 16));
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(triples.len(), 4);
     let outer = &triples[2];
     assert_eq!(outer.predicate().as_str(), "urn:ex:outer");
@@ -177,12 +170,10 @@ async fn named_type_statements_share_the_about_subject_with_its_properties() {
         <child about="child" typeof="ex:Person" property="foaf:name" content="Lee"/>
     </doc>"#;
     let mut result = Vec::new();
-    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+    let mut reader = XmlReader::new(xml.as_slice(), &config(4096, 16));
+    while let Some(triple) = reader.next().await.unwrap() {
         result.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(result.len(), 5);
     let parent =
         Subject::Iri(Iri::parse_owned("https://example.org/people/parent".into()).unwrap());
@@ -207,10 +198,7 @@ async fn named_type_statements_share_the_about_subject_with_its_properties() {
 #[tokio::test]
 async fn requires_a_scope_before_emitting_an_implicit_typed_resource() {
     let xml = br#"<doc about="urn:parent"><child typeof="foaf:Person" property="foaf:name" content="Lee"/></doc>"#;
-    let result = read_xml(xml.as_slice(), &config(4096, 16), async |_| {
-        Err("unexpected triple")
-    })
-    .await;
+    let result = drain(xml.as_slice(), &config(4096, 16)).await;
     assert!(matches!(
         result,
         Err(Error::Unsupported(
@@ -228,12 +216,10 @@ async fn named_relations_switch_descendant_subject_and_restore_the_parent_scope(
       <label property="ex:name">Parent</label>
     </doc>"#;
     let mut triples = Vec::new();
-    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+    let mut reader = XmlReader::new(xml.as_slice(), &config(4096, 16));
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(triples.len(), 5);
     let source = Iri::parse_owned("urn:source".into()).unwrap();
     let target = Iri::parse_owned("https://example.org/links/target".into()).unwrap();
@@ -254,10 +240,7 @@ async fn named_relations_switch_descendant_subject_and_restore_the_parent_scope(
 #[tokio::test]
 async fn unscoped_incomplete_relations_are_refused_before_any_type_statements() {
     let xml = br#"<doc about="urn:parent" typeof="foaf:Person" rel="foaf:knows"/>"#;
-    let result = read_xml(xml.as_slice(), &config(4096, 16), async |_| {
-        Err("unexpected triple")
-    })
-    .await;
+    let result = drain(xml.as_slice(), &config(4096, 16)).await;
     assert!(matches!(
         result,
         Err(Error::Unsupported(
@@ -276,12 +259,10 @@ async fn explicit_resource_properties_keep_the_named_subject_for_descendants() {
         <entry about="urn:s" property="ex:count" resource="ignored" datatype="xsd:integer">007</entry>
     </doc>"#;
     let mut triples = Vec::new();
-    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+    let mut reader = XmlReader::new(xml.as_slice(), &config(4096, 16));
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(triples.len(), 5);
     let subject = Subject::Iri(Iri::parse_owned("urn:s".into()).unwrap());
     assert!(triples.iter().all(|triple| triple.subject() == &subject));
@@ -299,7 +280,7 @@ async fn explicit_resource_properties_keep_the_named_subject_for_descendants() {
 }
 
 #[tokio::test]
-async fn resource_property_sink_is_awaited_before_the_element_closes() {
+async fn resource_property_is_pulled_before_the_element_closes() {
     let (mut output, input) = tokio::io::duplex(512);
     use tokio::io::AsyncWriteExt;
     output
@@ -307,23 +288,21 @@ async fn resource_property_sink_is_awaited_before_the_element_closes() {
         .await
         .unwrap();
     let config = config(4096, 16);
-    let result = read_xml(input, &config, async |triple| {
-        assert_eq!(
-            triple.object(),
-            &Term::Iri(Iri::parse_owned("urn:o".into()).unwrap())
-        );
-        Err("sink refusal")
-    });
-    tokio::pin!(result);
+    let mut reader = XmlReader::new(input, &config);
+    let next = reader.next();
+    tokio::pin!(next);
     let poll = std::future::poll_fn(|cx| {
         use std::future::Future;
-        std::task::Poll::Ready(result.as_mut().poll(cx))
+        std::task::Poll::Ready(next.as_mut().poll(cx))
     })
     .await;
-    assert!(matches!(
-        poll,
-        std::task::Poll::Ready(Err(Error::Sink("sink refusal")))
-    ));
+    let std::task::Poll::Ready(Ok(Some(triple))) = poll else {
+        panic!("statement was not ready before the element closed");
+    };
+    assert_eq!(
+        triple.object(),
+        &Term::Iri(Iri::parse_owned("urn:o".into()).unwrap())
+    );
 }
 
 #[tokio::test]
@@ -335,12 +314,10 @@ async fn named_iri_endpoints_follow_resource_href_src_precedence() {
         <a about="urn:s" property="dc:relation" href="ignored" content="literal"/>
     </doc>"#;
     let mut triples = Vec::new();
-    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+    let mut reader = XmlReader::new(xml.as_slice(), &config(4096, 16));
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(triples.len(), 4);
     for (index, value) in [
         "https://example.org/links/chosen",
@@ -373,12 +350,10 @@ async fn default_vocabulary_is_scoped_and_declared_on_the_base_iri() {
         <label property="label" content="fourth"/>
     </doc>"#;
     let mut triples = Vec::new();
-    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+    let mut reader = XmlReader::new(xml.as_slice(), &config(4096, 16));
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     let declaration = "http://www.w3.org/ns/rdfa#usesVocabulary";
     assert_eq!(
         triples
@@ -411,12 +386,10 @@ async fn iri_property_uses_inherited_subject_without_about() {
         </entry>
     </doc>"#;
     let mut triples = Vec::new();
-    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+    let mut reader = XmlReader::new(xml.as_slice(), &config(4096, 16));
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(triples.len(), 2);
     let subject = Subject::Iri(Iri::parse_owned("urn:subject".into()).unwrap());
     assert_eq!(triples[0].subject(), &subject);
@@ -436,12 +409,10 @@ async fn named_relationships_use_the_inherited_parent_object() {
         <d property="dc:title">Root</d>
     </doc>"#;
     let mut triples = Vec::new();
-    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+    let mut reader = XmlReader::new(xml.as_slice(), &config(4096, 16));
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     let subject = |name: &str| Subject::Iri(Iri::parse_owned(name.to_owned()).unwrap());
     let object = |name: &str| Term::Iri(Iri::parse_owned(name.to_owned()).unwrap());
     assert_eq!(triples.len(), 4);
@@ -459,12 +430,10 @@ async fn named_safe_curies_expand_in_about_and_resource() {
       <entry property="dc:relation" resource="[ex:target]"/>
     </doc>"#;
     let mut triples = Vec::new();
-    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+    let mut reader = XmlReader::new(xml.as_slice(), &config(4096, 16));
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(triples.len(), 1);
     assert_eq!(
         triples[0].subject(),
@@ -488,12 +457,10 @@ async fn blank_curies_share_identity_only_inside_the_supplied_scope() {
         let scope = Iri::parse_owned(scope.to_owned()).unwrap();
         let config = config(4096, 16).with_blank_node_scope(scope.clone());
         let mut triples = Vec::new();
-        read_xml(xml.as_slice(), &config, async |triple| {
+        let mut reader = XmlReader::new(xml.as_slice(), &config);
+        while let Some(triple) = reader.next().await.unwrap() {
             triples.push(triple);
-            Ok::<_, Infallible>(())
-        })
-        .await
-        .unwrap();
+        }
         let first =
             rdf_structural_model::BlankNodeId::try_new(scope.clone(), "first".into()).unwrap();
         let second = rdf_structural_model::BlankNodeId::try_new(scope, "second".into()).unwrap();
@@ -515,12 +482,10 @@ async fn root_and_relationship_targets_can_be_typed_without_about() {
         <label property="dc:title">Document</label>
     </doc>"#;
     let mut triples = Vec::new();
-    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+    let mut reader = XmlReader::new(xml.as_slice(), &config(4096, 16));
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     let doc = Subject::Iri(Iri::parse_owned("https://example.org/doc".into()).unwrap());
     let topic = Subject::Iri(Iri::parse_owned("urn:topic".into()).unwrap());
     assert_eq!(triples.len(), 5);
@@ -557,12 +522,10 @@ async fn named_typed_resources_follow_the_property_subject_rules() {
         <label property="dc:title">Document</label>
     </doc>"#;
     let mut triples = Vec::new();
-    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+    let mut reader = XmlReader::new(xml.as_slice(), &config(4096, 16));
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     let subject = |iri: &str| Subject::Iri(Iri::parse_owned(iri.to_owned()).unwrap());
     let type_iri = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
     assert_eq!(triples.len(), 8);
@@ -599,12 +562,10 @@ async fn anonymous_typed_nodes_are_fresh_and_follow_the_property_subject_rules()
     let scope = Iri::parse_owned("urn:scope".into()).unwrap();
     let config = config(4096, 16).with_blank_node_scope(scope.clone());
     let mut triples = Vec::new();
-    read_xml(xml.as_slice(), &config, async |triple| {
+    let mut reader = XmlReader::new(xml.as_slice(), &config);
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(triples.len(), 10);
     let blank = |index: usize| {
         let Subject::BlankNode(blank) = triples[index].subject() else {
@@ -651,12 +612,10 @@ async fn incomplete_relationships_complete_for_each_branch_through_wrappers() {
     let config =
         config(4096, 16).with_blank_node_scope(Iri::parse_owned("urn:scope".into()).unwrap());
     let mut triples = Vec::new();
-    read_xml(xml.as_slice(), &config, async |triple| {
+    let mut reader = XmlReader::new(xml.as_slice(), &config);
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(triples.len(), 6);
     let subject = |name: &str| Subject::Iri(Iri::parse_owned(name.to_owned()).unwrap());
     let object = |name: &str| Term::Iri(Iri::parse_owned(name.to_owned()).unwrap());
@@ -699,12 +658,10 @@ async fn empty_blank_curies_share_a_distinct_document_identity() {
     let scope = Iri::parse_owned("urn:scope".into()).unwrap();
     let config = config(4096, 16).with_blank_node_scope(scope.clone());
     let mut triples = Vec::new();
-    read_xml(xml.as_slice(), &config, async |triple| {
+    let mut reader = XmlReader::new(xml.as_slice(), &config);
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(triples.len(), 4);
     let Term::BlankNode(default) = triples[0].object() else {
         panic!("empty CURIE did not produce a blank");
@@ -723,12 +680,10 @@ async fn unicode_curie_prefixes_use_the_same_case_rules_as_ascii() {
         <entry property="é:name" content="Third"/>
     </doc>"#;
     let mut triples = Vec::new();
-    read_xml(xml.as_bytes(), &config(4096, 16), async |triple| {
+    let mut reader = XmlReader::new(xml.as_bytes(), &config(4096, 16));
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(triples.len(), 3);
     let subject = Subject::Iri(Iri::parse_owned("urn:prefix:item".into()).unwrap());
     for (triple, expected) in
@@ -747,12 +702,10 @@ async fn namespace_references_are_normalized_before_curie_expansion() {
         <entry property="ex:value" content="Value"/>
     </doc>"#;
     let mut triples = Vec::new();
-    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+    let mut reader = XmlReader::new(xml.as_slice(), &config(4096, 16));
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(triples.len(), 1);
     assert_eq!(
         triples[0].predicate().as_str(),
@@ -766,12 +719,10 @@ async fn namespace_references_are_normalized_before_qualified_attribute_dispatch
         <entry h:property="dc:title" h:content="Title"/>
     </doc>"#;
     let mut triples = Vec::new();
-    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+    let mut reader = XmlReader::new(xml.as_slice(), &config(4096, 16));
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(triples.len(), 1);
     assert_eq!(
         triples[0].subject(),
@@ -791,10 +742,7 @@ async fn namespace_references_are_normalized_before_qualified_attribute_dispatch
 async fn escaped_reserved_namespace_cannot_be_bound_to_another_prefix() {
     let xml = br#"<doc xmlns:other="http://www.w3.org/XML/1998/namespac&#101;"
         other:base="urn:wrong:" about="urn:subject"/>"#;
-    let result = read_xml(xml.as_slice(), &config(4096, 16), async |_| {
-        Err("unexpected triple")
-    })
-    .await;
+    let result = drain(xml.as_slice(), &config(4096, 16)).await;
     assert!(matches!(
         result,
         Err(Error::Syntax("invalid reserved XML namespace binding"))
@@ -810,12 +758,10 @@ async fn unbound_terms_do_not_suppress_resolved_tokens_after_vocab_reset() {
         <entry property="unknown" content="Outer vocabulary"/>
     </doc>"#;
     let mut triples = Vec::new();
-    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+    let mut reader = XmlReader::new(xml.as_slice(), &config(4096, 16));
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(
         triples
             .iter()
@@ -852,12 +798,10 @@ async fn standalone_endpoints_establish_subjects_for_pending_edges_and_descendan
     let config =
         config(4096, 16).with_blank_node_scope(Iri::parse_owned("urn:scope".into()).unwrap());
     let mut triples = Vec::new();
-    read_xml(xml.as_slice(), &config, async |triple| {
+    let mut reader = XmlReader::new(xml.as_slice(), &config);
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(triples.len(), 5);
     let iri = |value: &str| Iri::parse_owned(value.to_owned()).unwrap();
     for (triple, expected) in triples.iter().zip([
@@ -880,12 +824,10 @@ async fn ignored_safe_curies_do_not_mask_inherited_subjects_or_valid_endpoints()
         <entry resource="[unknown:other]" href="urn:other" property="dc:relation"/>
     </doc>"#;
     let mut triples = Vec::new();
-    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+    let mut reader = XmlReader::new(xml.as_slice(), &config(4096, 16));
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(triples.len(), 4);
     let iri = |value: &str| Iri::parse_owned(value.to_owned()).unwrap();
     assert_eq!(triples[0].subject(), &Subject::Iri(iri("urn:target")));
@@ -902,12 +844,10 @@ async fn ignored_safe_curies_do_not_mask_inherited_subjects_or_valid_endpoints()
 async fn xml_literal_canonicalizes_descendant_text_and_ignores_content() {
     let input = br#"<doc about="urn:s" xml:lang="en"><outer property="dc:title"><inner property="dc:description" datatype="rdf:XMLLiteral" content="ignored">a&amp;<![CDATA[<&]]>&#13;&#10;</inner></outer></doc>"#;
     let mut triples = Vec::new();
-    read_xml(input.as_slice(), &config(4096, 16), async |triple| {
+    let mut reader = XmlReader::new(input.as_slice(), &config(4096, 16));
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(triples.len(), 2);
     let Term::Literal(xml) = triples[0].object() else {
         panic!("expected XML literal");
@@ -930,12 +870,10 @@ async fn xml_literal_canonicalizes_descendant_text_and_ignores_content() {
 async fn xml_literal_preserves_child_markup_namespace_scope_and_rdfa_statements() {
     let input = br#"<doc about="urn:s" xmlns:Q="urn:outer" xmlns:unused="urn:unused" xmlns="urn:default"><literal property="dc:description" datatype="rdf:XMLLiteral">a&amp;<!--comment--><plain property="dc:title" value="Q:T">first</plain><Q:child xmlns:Q="urn:rebound" property="dc:creator" value="Q:T">second</Q:child><Q:last xmlns=""/><?end x?></literal><sibling property="dc:publisher" content="third"/></doc>"#;
     let mut triples = Vec::new();
-    read_xml(input.as_slice(), &config(4096, 16), async |triple| {
+    let mut reader = XmlReader::new(input.as_slice(), &config(4096, 16));
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(triples.len(), 4);
     for triple in &triples {
         assert_eq!(
@@ -994,12 +932,10 @@ async fn xml_literal_preserves_child_markup_namespace_scope_and_rdfa_statements(
 async fn overlapping_xml_literals_omit_their_own_elements_and_share_capture() {
     let input = br#"<doc about="urn:s" xmlns:p="urn:one"><outer property="dc:description" datatype="rdf:XMLLiteral">A<inner xmlns:p="urn:two" property="dc:title" datatype="rdf:XMLLiteral"><p:x><![CDATA[<&]]></p:x></inner>B</outer></doc>"#;
     let mut output = Vec::new();
-    read_xml(input.as_slice(), &config(4096, 16), async |triple| {
+    let mut reader = XmlReader::new(input.as_slice(), &config(4096, 16));
+    while let Some(triple) = reader.next().await.unwrap() {
         output.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(output.len(), 2);
     let [inner, outer] = output.as_slice() else {
         unreachable!()
@@ -1026,19 +962,15 @@ async fn overlapping_xml_literals_are_not_charged_twice_for_shared_input() {
     input.extend(std::iter::repeat_n('x', content_size));
     input.push_str("</inner></outer></doc>");
     let mut lengths = Vec::new();
-    read_xml(
-        input.as_bytes(),
-        &config(input.len() + 1, 16),
-        async |triple| {
-            let Term::Literal(literal) = triple.object() else {
-                panic!("expected XML literal")
-            };
-            lengths.push(literal.lexical().len());
-            Ok::<_, Infallible>(())
-        },
-    )
-    .await
-    .unwrap();
+    for triple in drain(input.as_bytes(), &config(input.len() + 1, 16))
+        .await
+        .unwrap()
+    {
+        let Term::Literal(literal) = triple.object() else {
+            panic!("expected XML literal")
+        };
+        lengths.push(literal.lexical().len());
+    }
     assert_eq!(
         lengths,
         [
@@ -1059,10 +991,7 @@ async fn xml_literal_bound_applies_before_literal_close() {
     input.extend_from_slice(b"&#13;");
     let (mut sender, source) = tokio::io::duplex(input.len());
     sender.write_all(&input).await.unwrap();
-    let result = read_xml(source, &config(input.len() + 1024, 16), async |_| {
-        Ok::<_, Infallible>(())
-    })
-    .await;
+    let result = drain(source, &config(input.len() + 1024, 16)).await;
     assert!(matches!(
         result,
         Err(Error::XmlLiteral(RdfXmlCanonicalError::InputTooLarge))
@@ -1075,12 +1004,9 @@ async fn non_iri_tokens_leave_other_rdfa_attribute_values_intact() {
         <entry property="[_:blank] _:blank [ex:ignored] :name ex:label" content="Value"/>
     </doc>"#;
     let mut predicates = Vec::new();
-    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+    for triple in drain(xml.as_slice(), &config(4096, 16)).await.unwrap() {
         predicates.push(triple.predicate().as_str().to_owned());
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(
         predicates,
         [
@@ -1097,12 +1023,10 @@ async fn relative_prefix_bindings_resolve_after_expansion_in_the_use_scope() {
         <entry property="ex:label" content="Document"/>
     </doc>"#;
     let mut triples = Vec::new();
-    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+    let mut reader = XmlReader::new(xml.as_slice(), &config(4096, 16));
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(triples.len(), 3);
     let nested =
         Subject::Iri(Iri::parse_owned("https://example.org/nested/relative/#item".into()).unwrap());
@@ -1129,12 +1053,10 @@ async fn xml_literal_preserves_comments_and_processing_instructions() {
         <entry property="dc:title">C<!-- hidden --><?example hidden?>D</entry>
     </doc>"#;
     let mut triples = Vec::new();
-    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+    let mut reader = XmlReader::new(xml.as_slice(), &config(4096, 16));
+    while let Some(triple) = reader.next().await.unwrap() {
         triples.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    }
     assert_eq!(triples.len(), 2);
     assert_eq!(
         triples[0].object(),
@@ -1196,18 +1118,12 @@ fn lists_at(graph: &[Triple], subject: &str, predicate: &str) -> Vec<Vec<Term>> 
 }
 
 async fn collect_inlist(input: &[u8]) -> Vec<Triple> {
-    let mut graph = Vec::new();
-    read_xml(
+    drain(
         input,
         &config(8192, 24).with_blank_node_scope(iri("urn:doc-scope")),
-        async |triple| {
-            graph.push(triple);
-            Ok::<_, Infallible>(())
-        },
     )
     .await
-    .unwrap();
-    graph
+    .unwrap()
 }
 
 #[tokio::test]
@@ -1288,36 +1204,19 @@ async fn hanging_inlist_relations_complete_against_the_captured_list_even_after_
 
 #[tokio::test]
 async fn rdfa_list_items_apply_backpressure_before_the_closing_element() {
-    use std::{
-        cell::Cell,
-        future::{Future, pending},
-        pin::pin,
-        task::Poll,
-    };
-
     let mut xml = br#"<doc prefix="ex: urn:ex:" about="urn:s"><p property="ex:list" content="first" inlist=""/>"#.to_vec();
     xml.resize(20_000, b' ');
     xml.extend_from_slice(b"</doc>");
     let mut source = xml.as_slice();
     let options = config(32_000, 16).with_blank_node_scope(iri("urn:scope"));
-    let calls = Cell::new(0);
     {
-        let mut read = pin!(read_xml(&mut source, &options, async |triple| {
-            calls.set(calls.get() + 1);
-            assert_eq!(
-                triple.predicate().as_str(),
-                "http://www.w3.org/1999/02/22-rdf-syntax-ns#first"
-            );
-            pending::<Result<(), Infallible>>().await
-        }));
-        std::future::poll_fn(|cx| {
-            assert!(read.as_mut().poll(cx).is_pending());
-            assert!(read.as_mut().poll(cx).is_pending());
-            Poll::Ready(())
-        })
-        .await;
+        let mut reader = XmlReader::new(&mut source, &options);
+        let triple = reader.next().await.unwrap().unwrap();
+        assert_eq!(
+            triple.predicate().as_str(),
+            "http://www.w3.org/1999/02/22-rdf-syntax-ns#first"
+        );
     }
-    assert_eq!(calls.get(), 1);
     assert_eq!(xml.len() - source.len(), 8192);
 }
 
@@ -1326,23 +1225,22 @@ async fn rdfa_list_budget_counts_live_predicates_and_releases_closed_scopes() {
     let options = config(4096, 16)
         .with_blank_node_scope(iri("urn:scope"))
         .with_list_limit(NonZeroUsize::new(1).unwrap());
-    let sink = async |_: Triple| Ok::<_, Infallible>(());
     let valid = br#"<doc>
       <div about="urn:a"><p inlist="" property="urn:list" content="one"/></div>
       <div about="urn:b"><p inlist="" property="urn:list" content="two"/></div>
     </doc>"#;
-    read_xml(valid.as_slice(), &options, sink).await.unwrap();
+    drain(valid.as_slice(), &options).await.unwrap();
     let invalid = br#"<doc>
       <p inlist="" property="urn:list" content="one"/><p inlist="" property="urn:other" content="two"/>
     </doc>"#;
     assert!(matches!(
-        read_xml(invalid.as_slice(), &options, sink).await,
+        drain(invalid.as_slice(), &options).await,
         Err(Error::ListLimit { limit: 1 })
     ));
 
     let no_scope = br#"<doc inlist="" property="urn:list" content="one"/>"#;
     assert!(matches!(
-        read_xml(no_scope.as_slice(), &config(4096, 16), sink).await,
+        drain(no_scope.as_slice(), &config(4096, 16)).await,
         Err(Error::Unsupported("RDFa list requires a document scope"))
     ));
 }

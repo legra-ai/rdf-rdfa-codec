@@ -44,12 +44,12 @@ pub(crate) enum LiteralContent {
     Xml(usize),
 }
 
-pub(crate) fn frame_and_property_object<E>(
+pub(crate) fn frame_and_property_object(
     parents: &[Frame],
     attrs: &Attributes,
     config: &Config,
     element_end: u64,
-) -> Result<(Frame, Option<Subject>), Error<E>> {
+) -> Result<(Frame, Option<Subject>), Error> {
     let inherited_base = parents
         .iter()
         .rev()
@@ -181,10 +181,7 @@ pub(crate) fn frame_and_property_object<E>(
     Ok((frame, property_object))
 }
 
-pub(crate) fn anonymous_resource<E>(
-    config: &Config,
-    element_end: u64,
-) -> Result<Subject, Error<E>> {
+pub(crate) fn anonymous_resource(config: &Config, element_end: u64) -> Result<Subject, Error> {
     let scope = config.blank_node_scope.as_ref().ok_or(Error::Unsupported(
         "anonymous resource requires a document scope",
     ))?;
@@ -195,13 +192,13 @@ pub(crate) fn anonymous_resource<E>(
     Ok(Subject::BlankNode(blank))
 }
 
-pub(crate) fn resource<E>(
+pub(crate) fn resource(
     value: &str,
     base: &Iri<String>,
     frame: &Frame,
     parents: &[Frame],
     config: &Config,
-) -> Result<Option<Subject>, Error<E>> {
+) -> Result<Option<Subject>, Error> {
     let identifier = value.trim_matches(|c: char| c.is_ascii() && xml_space(c as u8));
     let bracketed = identifier.starts_with('[');
     let curie = if bracketed {
@@ -233,7 +230,7 @@ pub(crate) fn resource<E>(
             .map_err(|_| Error::Syntax("invalid blank-node CURIE reference"));
     }
     match expanded(curie, std::iter::once(frame).chain(parents.iter().rev())) {
-        Some(value) if bracketed => Ok(expanded_iri::<E>(value, base).ok().map(Subject::Iri)),
+        Some(value) if bracketed => Ok(expanded_iri(value, base).ok().map(Subject::Iri)),
         Some(value) => expanded_iri(value, base).map(|iri| Some(Subject::Iri(iri))),
         None if bracketed => Ok(None),
         None => resolve(identifier, base).map(|iri| Some(Subject::Iri(iri))),

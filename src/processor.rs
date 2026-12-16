@@ -6,13 +6,14 @@ use rdf_reasoning::{
     RDF_XML_LITERAL_MAX_BYTES, RdfXmlCanonicalError,
     canonicalize_xml10_fragment_with_namespace_context,
 };
-use rdf_structural_model::{Term, Triple};
+use rdf_structural_model::Term;
 
 use crate::datetime::TimeDatatype;
 use crate::emit::emit_literals;
 use crate::frame::{Frame, LiteralContent, current_subject};
 use crate::host::Host;
 use crate::lists::{self, Lists};
+use crate::outbox::Outbox;
 use crate::terms::literal;
 use crate::{Config, Error};
 
@@ -21,24 +22,24 @@ use crate::{Config, Error};
 /// Open text literals share one buffer and open XML literals share one
 /// fragment buffer; both are bounded by the document byte limit and the
 /// XML literal limit respectively.
-pub(crate) struct Processor<'c> {
-    pub(crate) config: &'c Config,
+pub(crate) struct Processor {
+    pub(crate) config: Config,
     pub(crate) host: Host,
     pub(crate) frames: Vec<Frame>,
-    pub(crate) lists: Lists<'c>,
+    pub(crate) lists: Lists,
     pub(crate) text: String,
     pub(crate) pending_literals: usize,
     pub(crate) xml_fragment: String,
     pub(crate) open_xml_literals: usize,
 }
 
-impl<'c> Processor<'c> {
-    pub(crate) fn new(config: &'c Config, host: Host) -> Self {
+impl Processor {
+    pub(crate) fn new(config: Config, host: Host) -> Self {
         Self {
+            lists: Lists::new(&config),
             config,
             host,
             frames: Vec::new(),
-            lists: Lists::new(config),
             text: String::new(),
             pending_literals: 0,
             xml_fragment: String::new(),
@@ -52,7 +53,7 @@ impl<'c> Processor<'c> {
     }
 
     /// Record character data with its markup spelling and decoded value.
-    pub(crate) fn characters<E>(&mut self, markup: &[&str], decoded: &str) -> Result<(), Error<E>> {
+    pub(crate) fn characters(&mut self, markup: &[&str], decoded: &str) -> Result<(), Error> {
         if self.open_xml_literals > 0 {
             self.capture(markup)?;
         }
@@ -63,7 +64,7 @@ impl<'c> Processor<'c> {
     }
 
     /// Append markup to the open XML literals.
-    pub(crate) fn capture<E>(&mut self, pieces: &[&str]) -> Result<(), Error<E>> {
+    pub(crate) fn capture(&mut self, pieces: &[&str]) -> Result<(), Error> {
         if self.open_xml_literals == 0 {
             return Ok(());
         }
@@ -77,10 +78,7 @@ impl<'c> Processor<'c> {
     }
 
     /// Close the innermost element, whose qualified name is `name`.
-    pub(crate) async fn end<F, E>(&mut self, name: &str, sink: &mut F) -> Result<(), Error<E>>
-    where
-        F: AsyncFnMut(Triple) -> Result<(), E>,
-    {
+    pub(crate) fn end(&mut self, name: &str, out: &mut Outbox) -> Result<(), Error> {
         let frame = self
             .frames
             .last_mut()
@@ -116,7 +114,7 @@ impl<'c> Processor<'c> {
             if let Some(cells) = pending.list_cells {
                 let object = Term::Literal(literal(content, datatype, &self.frames)?);
                 for cell in cells {
-                    lists::first(cell, object.clone(), sink).await?;
+                    lists::first(cell, object.clone(), out)?;
                 }
             } else {
                 emit_literals(
@@ -125,15 +123,12 @@ impl<'c> Processor<'c> {
                     datatype,
                     content,
                     self.host,
-                    sink,
-                )
-                .await?;
+                    out,
+                )?;
             }
         }
         self.capture(&["</", name, ">"])?;
-        self.lists
-            .close(current_subject(&self.frames), sink)
-            .await?;
+        self.lists.close(current_subject(&self.frames), out)?;
         self.frames.pop();
         Ok(())
     }

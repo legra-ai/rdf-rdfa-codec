@@ -11,6 +11,7 @@ use crate::emit::{append_list_values, emit_literals, emit_property, emit_relatio
 use crate::frame::{
     Frame, LiteralContent, PendingLiteral, current_subject, frame_and_property_object, list_owner,
 };
+use crate::outbox::Outbox;
 use crate::processor::Processor;
 use crate::terms::{literal, parse_iri, resource_term, term_or_iri, tokens};
 
@@ -18,18 +19,15 @@ const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const XML_LITERAL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral";
 const USES_VOCABULARY: &str = "http://www.w3.org/ns/rdfa#usesVocabulary";
 
-impl Processor<'_> {
+impl Processor {
     /// Open an element whose start tag ends at `position`.
-    pub(crate) async fn start<F, E>(
+    pub(crate) fn start(
         &mut self,
         resolver: &NamespaceResolver,
         element: &BytesStart<'_>,
         position: u64,
-        sink: &mut F,
-    ) -> Result<(), Error<E>>
-    where
-        F: AsyncFnMut(Triple) -> Result<(), E>,
-    {
+        out: &mut Outbox,
+    ) -> Result<(), Error> {
         if self.frames.len() == self.config.max_depth.get() {
             return Err(Error::DepthLimit {
                 limit: self.config.max_depth.get(),
@@ -47,7 +45,7 @@ impl Processor<'_> {
         let host = self.host;
         let attrs = Attributes::read(host, resolver, element)?;
         let (mut frame, property_object) =
-            frame_and_property_object(&self.frames, &attrs, self.config, position)?;
+            frame_and_property_object(&self.frames, &attrs, &self.config, position)?;
         frame.xml_namespaces = attrs.xml_namespaces;
         frame.list_owner = list_owner(&self.frames, &frame);
         self.lists.open(frame.list_owner == self.frames.len());
@@ -95,9 +93,9 @@ impl Processor<'_> {
                 }
             }
         }
-        self.emit_vocabulary(sink).await?;
+        self.emit_vocabulary(out)?;
         if let Some(types) = attrs.types {
-            self.emit_types(&types, sink).await?;
+            self.emit_types(&types, out)?;
         }
         let frames = &self.frames;
         let current = frames.last().expect("current element frame");
@@ -113,9 +111,8 @@ impl Processor<'_> {
                     &resource_term(resource.clone()),
                     &mut self.lists,
                     host,
-                    sink,
-                )
-                .await?;
+                    out,
+                )?;
             }
             emit_relationships(
                 frames,
@@ -124,9 +121,8 @@ impl Processor<'_> {
                 attrs.rel.as_deref().filter(|_| !attrs.inlist),
                 attrs.rev.as_deref(),
                 host,
-                sink,
-            )
-            .await?;
+                out,
+            )?;
         }
         if let Some(incomplete) = &current.incomplete
             && incomplete.inlist
@@ -151,9 +147,8 @@ impl Processor<'_> {
                     &resource_term(object),
                     &mut self.lists,
                     host,
-                    sink,
-                )
-                .await?;
+                    out,
+                )?;
             }
             if let Some((properties, datatype, content)) = explicit_literal.take() {
                 let literal = literal(content, datatype, frames)?;
@@ -164,26 +159,22 @@ impl Processor<'_> {
                     &Term::Literal(literal),
                     &mut self.lists,
                     host,
-                    sink,
-                )
-                .await?;
+                    out,
+                )?;
             }
-            self.reserve_list_cells(owner, sink).await?;
+            self.reserve_list_cells(owner, out)?;
         }
-        self.complete_parent_relationships(sink).await?;
+        self.complete_parent_relationships(out)?;
         if let (Some(properties), Some(object)) = (property, property_object) {
-            emit_property(&self.frames, &properties, resource_term(object), host, sink).await?;
+            emit_property(&self.frames, &properties, resource_term(object), host, out)?;
         }
         if let Some((properties, datatype, content)) = explicit_literal {
-            emit_literals(&self.frames, &properties, datatype, content, host, sink).await?;
+            emit_literals(&self.frames, &properties, datatype, content, host, out)?;
         }
         Ok(())
     }
 
-    async fn emit_vocabulary<F, E>(&self, sink: &mut F) -> Result<(), Error<E>>
-    where
-        F: AsyncFnMut(Triple) -> Result<(), E>,
-    {
+    fn emit_vocabulary(&self, out: &mut Outbox) -> Result<(), Error> {
         let Some(vocabulary) = self
             .frames
             .last()
@@ -198,19 +189,15 @@ impl Processor<'_> {
             .rev()
             .find_map(|frame| frame.base.as_ref())
             .unwrap_or(&self.config.base);
-        sink(Triple::new(
+        out.push(Triple::new(
             Subject::Iri(base.clone()),
             parse_iri(USES_VOCABULARY.to_owned())?,
             Term::Iri(vocabulary.clone()),
-        ))
-        .await
-        .map_err(Error::Sink)
+        ));
+        Ok(())
     }
 
-    async fn emit_types<F, E>(&self, types: &str, sink: &mut F) -> Result<(), Error<E>>
-    where
-        F: AsyncFnMut(Triple) -> Result<(), E>,
-    {
+    fn emit_types(&self, types: &str, out: &mut Outbox) -> Result<(), Error> {
         let frame = self.frames.last().expect("current element frame");
         let subject = if !frame.explicit_subject && frame.resource.is_some() {
             frame.resource.as_ref()
@@ -223,21 +210,16 @@ impl Processor<'_> {
             let Some(class) = term_or_iri(class, &self.frames, self.host)? else {
                 continue;
             };
-            sink(Triple::new(
+            out.push(Triple::new(
                 subject.clone(),
                 rdf_type.clone(),
                 Term::Iri(class),
-            ))
-            .await
-            .map_err(Error::Sink)?;
+            ));
         }
         Ok(())
     }
 
-    async fn reserve_list_cells<F, E>(&mut self, owner: usize, sink: &mut F) -> Result<(), Error<E>>
-    where
-        F: AsyncFnMut(Triple) -> Result<(), E>,
-    {
+    fn reserve_list_cells(&mut self, owner: usize, out: &mut Outbox) -> Result<(), Error> {
         let Some(properties) = self
             .current()
             .pending
@@ -249,7 +231,7 @@ impl Processor<'_> {
         let mut cells = Vec::new();
         for predicate in tokens(&properties) {
             if let Some(predicate) = term_or_iri(predicate, &self.frames, self.host)? {
-                cells.push(self.lists.reserve(owner, predicate, sink).await?);
+                cells.push(self.lists.reserve(owner, predicate, out)?);
             }
         }
         self.current_mut()
@@ -260,10 +242,7 @@ impl Processor<'_> {
         Ok(())
     }
 
-    async fn complete_parent_relationships<F, E>(&mut self, sink: &mut F) -> Result<(), Error<E>>
-    where
-        F: AsyncFnMut(Triple) -> Result<(), E>,
-    {
+    fn complete_parent_relationships(&mut self, out: &mut Outbox) -> Result<(), Error> {
         let frames = &self.frames;
         let (current, parents) = frames.split_last().expect("current element frame");
         if current.skip_element {
@@ -291,9 +270,8 @@ impl Processor<'_> {
                 &resource_term(current_subject(frames).clone()),
                 &mut self.lists,
                 self.host,
-                sink,
-            )
-            .await?;
+                out,
+            )?;
         }
         emit_relationships(
             context,
@@ -302,9 +280,8 @@ impl Processor<'_> {
             incomplete.rel.as_deref().filter(|_| !incomplete.inlist),
             incomplete.rev.as_deref(),
             self.host,
-            sink,
+            out,
         )
-        .await
     }
 
     fn current(&self) -> &Frame {

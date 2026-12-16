@@ -1,7 +1,6 @@
 mod support;
 
 use std::collections::BTreeMap;
-use std::convert::Infallible;
 use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
@@ -9,7 +8,7 @@ use oxigraph::io::{RdfFormat, RdfParser};
 use oxigraph::model::{GraphName, Literal, NamedNode, Quad, Term};
 use oxigraph::sparql::{QueryResults, SparqlEvaluator};
 use oxigraph::store::Store;
-use rdf_rdfa_codec::{ByteLimit, Config, Error, read_xml};
+use rdf_rdfa_codec::{ByteLimit, Config, Error, XmlReader};
 use regex::Regex;
 use serde_json::Value;
 use support::{evaluate, insert};
@@ -71,6 +70,14 @@ fn render_xml(markup: &str, rewrite: &Regex) -> String {
     };
     let body = render_paths(&body, rewrite);
     format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<root{prefix}{attributes}>\n{body}</root>")
+}
+
+async fn load(document: &[u8], config: &Config, graph: &Store) -> Result<(), Error> {
+    let mut reader = XmlReader::new(document, config);
+    while let Some(triple) = reader.next().await? {
+        insert(graph, &triple);
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -139,12 +146,7 @@ async fn qualifies_the_pinned_xml_rdfa_manifest() {
             )
             .with_blank_node_scope(Iri::parse_owned(base.clone()).unwrap());
             let graph = Store::new().unwrap();
-            match read_xml(doc.as_bytes(), &config, async |triple| {
-                insert(&graph, &triple);
-                Ok::<_, Infallible>(())
-            })
-            .await
-            {
+            match load(doc.as_bytes(), &config, &graph).await {
                 Ok(()) => {
                     let QueryResults::Boolean(actual) = query.on_store(&graph).execute().unwrap()
                     else {
@@ -197,12 +199,9 @@ async fn qualifies_pinned_inlist_cases_with_the_xml_wrapper() {
             NonZeroUsize::new(64).unwrap(),
         )
         .with_blank_node_scope(iri);
-        read_xml(doc.as_bytes(), &config, async |triple| {
-            insert(&graph, &triple);
-            Ok::<_, Infallible>(())
-        })
-        .await
-        .unwrap_or_else(|error| panic!("{id}: {error}"));
+        load(doc.as_bytes(), &config, &graph)
+            .await
+            .unwrap_or_else(|error| panic!("{id}: {error}"));
         assert!(
             matches!(evaluate(&graph, &query, &base), QueryResults::Boolean(true)),
             "{id}"

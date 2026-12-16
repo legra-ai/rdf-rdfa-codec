@@ -2,6 +2,7 @@
 
 use std::io;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use html5ever::{QualName, ns};
@@ -25,18 +26,18 @@ enum Step {
 ///
 /// bounded: the cursor holds one node's markup; the walk follows parent and
 /// sibling links instead of keeping a stack.
-pub(crate) struct XmlProjection<'t> {
-    tree: &'t HtmlTree,
+pub(crate) struct XmlProjection {
+    tree: Arc<HtmlTree>,
     next: Option<Step>,
     pending: Vec<u8>,
     offset: usize,
 }
 
-impl<'t> XmlProjection<'t> {
-    pub(crate) fn new(tree: &'t HtmlTree) -> Self {
+impl XmlProjection {
+    pub(crate) fn new(tree: Arc<HtmlTree>) -> Self {
         Self {
-            tree,
             next: tree.first_child(NodeId::DOCUMENT).map(Step::Enter),
+            tree,
             pending: Vec::new(),
             offset: 0,
         }
@@ -58,7 +59,7 @@ impl<'t> XmlProjection<'t> {
         let Some(step) = self.next else {
             return Ok(false);
         };
-        let tree = self.tree;
+        let tree = Arc::clone(&self.tree);
         match step {
             Step::Enter(id) => match &tree.node(id).data {
                 NodeData::Element {
@@ -205,7 +206,7 @@ impl XmlAttributeName {
     }
 }
 
-impl AsyncRead for XmlProjection<'_> {
+impl AsyncRead for XmlProjection {
     fn poll_read(
         mut self: Pin<&mut Self>,
         _: &mut Context<'_>,

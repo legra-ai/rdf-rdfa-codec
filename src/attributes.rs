@@ -67,11 +67,11 @@ pub(crate) struct Attributes {
 }
 
 impl Attributes {
-    pub(crate) fn read<E>(
+    pub(crate) fn read(
         host: Host,
         resolver: &NamespaceResolver,
         element: &BytesStart<'_>,
-    ) -> Result<Self, Error<E>> {
+    ) -> Result<Self, Error> {
         let mut attrs = Self::default();
         let (namespace, local) = resolver.resolve_element(element.name());
         let namespace = match namespace {
@@ -87,12 +87,12 @@ impl Attributes {
         Ok(attrs)
     }
 
-    fn add<E>(
+    fn add(
         &mut self,
         host: Host,
         resolver: &NamespaceResolver,
         attribute: Attribute<'_>,
-    ) -> Result<(), Error<E>> {
+    ) -> Result<(), Error> {
         let value = attribute.normalized_value(XmlVersion::Explicit1_0)?;
         check_xml(&value)?;
         if let Some(binding) = attribute.key.as_namespace_binding() {
@@ -191,7 +191,7 @@ impl Attributes {
     }
 }
 
-fn normalized<E>(element: &BytesStart<'_>, namespace: &str) -> Result<String, Error<E>> {
+fn normalized(element: &BytesStart<'_>, namespace: &str) -> Result<String, Error> {
     let attribute = Attribute {
         key: element.name(),
         value: Cow::Borrowed(namespace),
@@ -199,7 +199,7 @@ fn normalized<E>(element: &BytesStart<'_>, namespace: &str) -> Result<String, Er
     normalized_binding(&attribute, namespace)
 }
 
-fn normalized_binding<E>(attribute: &Attribute<'_>, namespace: &str) -> Result<String, Error<E>> {
+fn normalized_binding(attribute: &Attribute<'_>, namespace: &str) -> Result<String, Error> {
     let binding = Attribute {
         key: attribute.key,
         value: Cow::Borrowed(namespace),
