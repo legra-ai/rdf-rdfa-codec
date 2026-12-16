@@ -1,36 +1,15 @@
 //! Fixed RDFa Core initial context, W3C 2020-05-09.
 //! <https://www.w3.org/2011/rdfa-context/rdfa-1.1>
 
-use iri_namespace::{PrefixLabel, PrefixMap, RedeclarationPolicy};
 use iri_rfc3987::Iri;
 
+use crate::curie::CurieScope;
 use crate::host::Host;
 
 /// The prefix mappings of the RDFa Core initial context, the outermost
 /// scope of every document.
-#[derive(Debug)]
-pub(crate) struct InitialContext(PrefixMap);
-
-impl InitialContext {
-    pub(crate) fn new() -> Self {
-        let mut map = PrefixMap::new(RedeclarationPolicy::Reject);
-        for (label, namespace) in PREFIXES {
-            let label =
-                PrefixLabel::try_new(label.to_owned()).expect("initial context labels are NCNames");
-            let namespace = Iri::parse_owned(namespace.to_owned())
-                .expect("initial context namespaces are IRIs");
-            map.declare(label, namespace)
-                .expect("initial context labels are distinct");
-        }
-        Self(map)
-    }
-
-    /// The namespace bound to a lower-cased `prefix`.
-    pub(crate) fn namespace(&self, prefix: &str) -> Option<&str> {
-        self.0
-            .get(prefix)
-            .map(|binding| binding.namespace().as_str())
-    }
+pub(crate) fn scope(base: Iri<String>) -> CurieScope {
+    CurieScope::document(PREFIXES, base)
 }
 
 const PREFIXES: [(&str, &str); 47] = [

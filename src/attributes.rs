@@ -62,7 +62,7 @@ pub(crate) struct Attributes {
     pub(crate) resource: Option<String>,
     pub(crate) href: Option<String>,
     pub(crate) src: Option<String>,
-    pub(crate) namespaces: Vec<(PrefixLabel<String>, String)>,
+    pub(crate) namespaces: Vec<(PrefixLabel<String>, IriRef<String>)>,
     pub(crate) xml_namespaces: Vec<(String, String)>,
     pub(crate) inlist: bool,
 }
@@ -110,11 +110,11 @@ impl Attributes {
             if let PrefixDeclaration::Named(prefix) = binding
                 && prefix != "_"
             {
-                IriRef::parse(value.as_ref())
+                let namespace = IriRef::parse_owned(value.into_owned())
                     .map_err(|_| Error::Syntax("invalid namespace IRI"))?;
                 let label = PrefixLabel::try_new(prefix.to_lowercase())
                     .map_err(|_| Error::Syntax("invalid namespace prefix"))?;
-                self.namespaces.push((label, value.into_owned()));
+                self.namespaces.push((label, namespace));
             }
             return Ok(());
         }
