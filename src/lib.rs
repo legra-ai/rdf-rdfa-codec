@@ -407,7 +407,8 @@ fn attributes<E>(
             if let quick_xml::name::PrefixDeclaration::Named(prefix) = binding
                 && prefix != "_"
             {
-                Iri::parse(value.as_ref()).map_err(|_| Error::Syntax("invalid namespace IRI"))?;
+                IriRef::parse(value.as_ref())
+                    .map_err(|_| Error::Syntax("invalid namespace IRI"))?;
                 attrs
                     .namespaces
                     .push((prefix.to_lowercase(), value.into_owned()));
@@ -508,13 +509,13 @@ fn frame_and_property_object<E>(
         while let Some(prefix) = pairs.next() {
             let name = prefix
                 .strip_suffix(':')
-                .filter(|name| xsd_datatypes::Xml11Name::ncname(name))
+                .filter(|name| name.is_empty() || xsd_datatypes::Xml11Name::ncname(name))
                 .ok_or(Error::Syntax("invalid RDFa prefix name"))?;
             let iri = pairs
                 .next()
                 .ok_or(Error::Syntax("missing RDFa prefix IRI"))?;
-            if name != "_" {
-                Iri::parse(iri).map_err(|_| Error::Unsupported("relative RDFa prefix IRI"))?;
+            if !name.is_empty() && name != "_" {
+                IriRef::parse(iri).map_err(|_| Error::Syntax("invalid RDFa prefix IRI"))?;
                 frame.prefixes.push((name.to_lowercase(), iri.to_owned()));
             }
         }
@@ -587,7 +588,7 @@ fn frame_and_property_object<E>(
     }
     frame.skip_element =
         frame.subject.is_none() && frame.resource.is_none() && attrs.property.is_none();
-    frame.base = base;
+    frame.base = base.or_else(|| parents.is_empty().then(|| config.base.clone()));
     Ok((frame, property_object))
 }
 
@@ -640,8 +641,8 @@ fn resource<E>(
             .map_err(|_| Error::Syntax("invalid blank-node CURIE reference"));
     }
     match expanded(curie, std::iter::once(frame).chain(parents.iter().rev())) {
-        Some(value) if bracketed => Ok(Iri::parse_owned(value).ok().map(Subject::Iri)),
-        Some(value) => parse_iri(value).map(|iri| Some(Subject::Iri(iri))),
+        Some(value) if bracketed => Ok(expanded_iri::<E>(value, base).ok().map(Subject::Iri)),
+        Some(value) => expanded_iri(value, base).map(|iri| Some(Subject::Iri(iri))),
         None if bracketed => Ok(None),
         None => resolve(identifier, base).map(|iri| Some(Subject::Iri(iri))),
     }
@@ -754,9 +755,7 @@ fn literal<E>(
 
 fn term_or_iri<E>(token: &str, frames: &[Frame]) -> Result<Option<Iri<String>>, Error<E>> {
     if token.starts_with("_:") || token.starts_with('[') {
-        return Err(Error::Unsupported(
-            "blank-node or safe-CURIE predicate or datatype",
-        ));
+        return Ok(None);
     }
     let mut characters = token.chars();
     if characters
@@ -771,8 +770,15 @@ fn term_or_iri<E>(token: &str, frames: &[Frame]) -> Result<Option<Iri<String>>, 
             .map(|iri| parse_iri(iri.to_owned()))
             .transpose();
     }
-    let value = expanded(token, frames.iter().rev()).unwrap_or_else(|| token.to_owned());
-    parse_iri(value).map(Some)
+    if let Some(value) = expanded(token, frames.iter().rev()) {
+        let base = frames
+            .iter()
+            .rev()
+            .find_map(|frame| frame.base.as_ref())
+            .expect("the root frame has a base");
+        return expanded_iri(value, base).map(Some);
+    }
+    parse_iri(token.to_owned()).map(Some)
 }
 
 fn expanded<'a>(token: &str, frames: impl Iterator<Item = &'a Frame>) -> Option<String> {
@@ -790,6 +796,13 @@ fn expanded<'a>(token: &str, frames: impl Iterator<Item = &'a Frame>) -> Option<
             .or_else(|| initial_context::prefix(&prefix))?
     };
     Some(format!("{namespace}{reference}"))
+}
+
+fn expanded_iri<E>(value: String, base: &Iri<String>) -> Result<Iri<String>, Error<E>> {
+    match Iri::parse_owned(value) {
+        Ok(iri) => Ok(iri),
+        Err((_, reference)) => resolve(&reference, base),
+    }
 }
 
 fn parse_iri<E>(value: String) -> Result<Iri<String>, Error<E>> {

@@ -71,12 +71,12 @@
 0121	true	pass
 0122	false	pass
 0126	true	pass
-0140	false	unsupported: blank-node or safe-CURIE predicate or datatype
+0140	false	pass
 0147	true	pass
 0174	true	pass
 0175	true	pass
 0176	true	pass
-0180	false	syntax: invalid RDFa prefix name
+0180	false	pass
 0181	true	pass
 0196	true	pass
 0202	true	pass
@@ -108,7 +108,7 @@
 0291	true	pass
 0292	true	pass
 0293	true	pass
-0295	true	unsupported: blank-node or safe-CURIE predicate or datatype
+0295	true	unsupported: XML literal descendant markup
 0296	true	pass
 0297	true	pass
 0298	true	pass
@@ -118,7 +118,7 @@
 0302	true	pass
 0311	false	pass
 0318	true	pass
-0319	true	syntax: invalid namespace IRI
+0319	true	pass
 0320	true	pass
 0329	true	pass
 0330	true	pass

@@ -969,3 +969,56 @@ async fn xml_literal_bound_applies_before_literal_close() {
         Err(Error::XmlLiteral(RdfXmlCanonicalError::InputTooLarge))
     ));
 }
+
+#[tokio::test]
+async fn non_iri_tokens_leave_other_rdfa_attribute_values_intact() {
+    let xml = br#"<doc about="urn:subject" prefix=": urn:wrong: ex: urn:example:">
+        <entry property="[_:blank] _:blank [ex:ignored] :name ex:label" content="Value"/>
+    </doc>"#;
+    let mut predicates = Vec::new();
+    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+        predicates.push(triple.predicate().as_str().to_owned());
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        predicates,
+        [
+            "http://www.w3.org/1999/xhtml/vocab#name",
+            "urn:example:label"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn relative_prefix_bindings_resolve_after_expansion_in_the_use_scope() {
+    let xml = br#"<doc prefix="ex: relative/#" xmlns:n="vocab/#" about="urn:subject">
+        <entry xml:base="nested/" about="[ex:item]" property="ex:label n:name" content="Value"/>
+        <entry property="ex:label" content="Document"/>
+    </doc>"#;
+    let mut triples = Vec::new();
+    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 3);
+    let nested =
+        Subject::Iri(Iri::parse_owned("https://example.org/nested/relative/#item".into()).unwrap());
+    assert_eq!(triples[0].subject(), &nested);
+    assert_eq!(triples[1].subject(), &nested);
+    assert_eq!(
+        triples[0].predicate().as_str(),
+        "https://example.org/nested/relative/#label"
+    );
+    assert_eq!(
+        triples[1].predicate().as_str(),
+        "https://example.org/nested/vocab/#name"
+    );
+    assert_eq!(
+        triples[2].predicate().as_str(),
+        "https://example.org/relative/#label"
+    );
+}
