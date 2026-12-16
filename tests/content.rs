@@ -836,3 +836,36 @@ async fn unbound_terms_do_not_suppress_resolved_tokens_after_vocab_reset() {
         ))
     );
 }
+
+#[tokio::test]
+async fn standalone_endpoints_establish_subjects_for_pending_edges_and_descendants() {
+    let xml = br#"<doc about="urn:parent">
+        <link rel="dc:relation">
+            <image src="urn:image"><label property="dc:title">Image</label></image>
+        </link>
+        <entry href="urn:literal-subject" property="dc:title" content="Literal"/>
+        <entry about="urn:explicit" resource="urn:ignored"><label property="dc:title">Explicit</label></entry>
+        <label property="dc:title">Parent</label>
+    </doc>"#;
+    let config =
+        config(4096, 16).with_blank_node_scope(Iri::parse_owned("urn:scope".into()).unwrap());
+    let mut triples = Vec::new();
+    read_xml(xml.as_slice(), &config, async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 5);
+    let iri = |value: &str| Iri::parse_owned(value.to_owned()).unwrap();
+    for (triple, expected) in triples.iter().zip([
+        "urn:parent",
+        "urn:image",
+        "urn:literal-subject",
+        "urn:explicit",
+        "urn:parent",
+    ]) {
+        assert_eq!(triple.subject(), &Subject::Iri(iri(expected)));
+    }
+    assert_eq!(triples[0].object(), &Term::Iri(iri("urn:image")));
+}

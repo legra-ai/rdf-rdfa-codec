@@ -24,14 +24,15 @@ Each row records the test ID, expected ASK value, and observed outcome.
 
 | Outcome | Cases |
 |---|---:|
-| Matching ASK | 106 |
-| Unsupported input | 20 |
-| Parser failure | 0 |
+| Matching ASK | 114 |
+| Unsupported input | 10 |
+| Parser failure | 2 |
 | Wrong ASK | 0 |
 
-Case `0318` now matches after a vocabulary reset on an unbound term.
-Unsupported inputs include
-resource-only subjects, unresolved safe CURIEs, and XML literals.
+Resource-only subjects now qualify in eight more cases. Two cases that
+previously stopped at that construct now reach a parser failure. Case
+`0180` reports an invalid prefix name, and `0319` reports an invalid
+namespace IRI. Unresolved safe CURIEs and XML literals remain unsupported.
 No selected case requires an unsupported suite option at this revision.
 Separate HTML, XHTML, SVG, and RDFa 1.0 qualification remains open.
 
