@@ -184,11 +184,13 @@ where
                     .map_err(Error::Sink)?;
                 }
                 if let Some(types) = attrs.types {
-                    let subject = frames
-                        .last()
-                        .and_then(|frame| frame.subject.as_ref())
-                        .filter(|_| attrs.about.is_some())
-                        .ok_or(Error::Unsupported("typeof without about"))?;
+                    let frame = frames.last().expect("current element frame");
+                    let subject = if attrs.about.is_none() && frame.resource.is_some() {
+                        frame.resource.as_ref()
+                    } else {
+                        frame.subject.as_ref()
+                    }
+                    .ok_or(Error::Unsupported("typeof without about"))?;
                     let rdf_type = parse_iri(RDF_TYPE.to_owned())?;
                     for class in tokens(&types) {
                         let class = property_iri(class, &frames)?;
