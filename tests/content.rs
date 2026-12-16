@@ -497,3 +497,41 @@ async fn blank_curies_share_identity_only_inside_the_supplied_scope() {
         assert_eq!(triples[2].object(), &Term::BlankNode(first));
     }
 }
+
+#[tokio::test]
+async fn root_and_relationship_targets_can_be_typed_without_about() {
+    let xml = br#"<doc typeof="foaf:Document">
+        <link rel="foaf:primaryTopic" href="urn:topic" typeof="foaf:Person">
+            <label property="foaf:name">Lee</label>
+        </link>
+        <label property="dc:title">Document</label>
+    </doc>"#;
+    let mut triples = Vec::new();
+    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    let doc = Subject::Iri(Iri::parse_owned("https://example.org/doc".into()).unwrap());
+    let topic = Subject::Iri(Iri::parse_owned("urn:topic".into()).unwrap());
+    assert_eq!(triples.len(), 5);
+    assert_eq!(triples[0].subject(), &doc);
+    assert_eq!(triples[1].subject(), &topic);
+    assert_eq!(triples[2].subject(), &doc);
+    assert_eq!(triples[3].subject(), &topic);
+    assert_eq!(triples[4].subject(), &doc);
+    assert_eq!(
+        triples[0].predicate().as_str(),
+        "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+    );
+    assert_eq!(triples[1].predicate(), triples[0].predicate());
+    assert_eq!(
+        triples[0].object(),
+        &Term::Iri(Iri::parse_owned("http://xmlns.com/foaf/0.1/Document".into()).unwrap())
+    );
+    assert_eq!(
+        triples[1].object(),
+        &Term::Iri(Iri::parse_owned("http://xmlns.com/foaf/0.1/Person".into()).unwrap())
+    );
+}

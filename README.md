@@ -36,6 +36,10 @@ size and the shared buffer for open text-valued properties are bounded by
 the document byte limit. A terminal error leaves
 previously accepted triples in the caller's sink.
 
+The document root can carry `typeof` without `about`. For explicit
+`rel` and `rev` relationships, `typeof` describes the target when
+`about` is absent. An explicit `about` still identifies the typed node.
+
 This subset rejects incomplete relationships,
 implicit typed resources, vocabulary entailment, XML literals, and empty blank-node CURIE references.
 HTML and XHTML host-language processing, RDFa 1.0, and official suite qualification
