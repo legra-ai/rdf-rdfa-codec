@@ -24,8 +24,8 @@ Each row records the test ID, expected ASK value, and observed outcome.
 
 | Outcome | Cases |
 |---|---:|
-| Matching ASK | 120 |
-| Unsupported input | 4 |
+| Matching ASK | 122 |
+| Unsupported input | 2 |
 | Parser failure | 2 |
 | Wrong ASK | 0 |
 
@@ -33,7 +33,7 @@ Resource-only subjects now qualify in eight more cases. Two cases that
 previously stopped at that construct now reach a parser failure. Case
 `0180` reports an invalid prefix name, and `0319` reports an invalid
 namespace IRI. Unresolved safe CURIEs in resource positions now follow the ignore rule.
-XML literals and safe CURIEs used as predicates or datatypes remain unsupported.
+Cases `0196` and `0261` now qualify through the shared XML canonicalizer. Element markup in XML literals and safe CURIEs used as predicates or datatypes remain unsupported.
 No selected case requires an unsupported suite option at this revision.
 Separate HTML, XHTML, SVG, and RDFa 1.0 qualification remains open.
 

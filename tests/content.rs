@@ -97,6 +97,7 @@ async fn stalled_sink_stops_reads_at_the_input_buffer() {
     for first_property in [
         br#"<doc><entry property="license" content="record"/>"#.as_slice(),
         br#"<doc><entry property="license">record</entry>"#.as_slice(),
+        br#"<doc><entry property="license" datatype="rdf:XMLLiteral">record</entry>"#.as_slice(),
     ] {
         let mut xml = first_property.to_vec();
         xml.resize(20_000, b' ');
@@ -894,4 +895,77 @@ async fn ignored_safe_curies_do_not_mask_inherited_subjects_or_valid_endpoints()
     assert_eq!(triples[1].object(), &Term::Iri(iri("urn:target")));
     assert_eq!(triples[2].subject(), &Subject::Iri(iri("urn:target")));
     assert_eq!(triples[3].object(), &Term::Iri(iri("urn:other")));
+}
+
+#[tokio::test]
+async fn xml_literal_canonicalizes_descendant_text_and_ignores_content() {
+    let input = br#"<doc about="urn:s" xml:lang="en"><outer property="dc:title"><inner property="dc:description" datatype="rdf:XMLLiteral" content="ignored">a&amp;<![CDATA[<&]]>&#13;&#10;</inner></outer></doc>"#;
+    let mut triples = Vec::new();
+    read_xml(input.as_slice(), &config(4096, 16), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 2);
+    let Term::Literal(xml) = triples[0].object() else {
+        panic!("expected XML literal");
+    };
+    assert_eq!(
+        xml.metadata().datatype().as_str(),
+        "http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral"
+    );
+    assert_eq!(xml.lexical(), "a&amp;&lt;&amp;&#xD;\n");
+    assert_eq!(
+        triples[1].object(),
+        &Term::Literal(Literal::language_tagged(
+            "a&<&\r\n",
+            LanguageTag::try_new("en".to_owned()).unwrap()
+        ))
+    );
+}
+
+#[tokio::test]
+async fn xml_literal_rejects_markup_instead_of_flattening_or_suppressing_it() {
+    for child in [
+        r#"<n:child property="dc:title" xmlns:n="urn:namespace"/>"#,
+        "<!--comment-->",
+        "<?test value?>",
+    ] {
+        let input = format!(
+            r#"<doc about="urn:s" property="dc:description" datatype="rdf:XMLLiteral">{child}</doc>"#
+        );
+        let mut emitted = false;
+        let result = read_xml(input.as_bytes(), &config(4096, 16), async |_: Triple| {
+            emitted = true;
+            Ok::<_, Infallible>(())
+        })
+        .await;
+        assert!(!emitted);
+        assert!(matches!(
+            result,
+            Err(Error::Unsupported("XML literal descendant markup"))
+        ));
+    }
+}
+
+#[tokio::test]
+async fn xml_literal_bound_applies_before_literal_close() {
+    use rdf_reasoning::{RDF_XML_LITERAL_MAX_BYTES, RdfXmlCanonicalError};
+    use tokio::io::AsyncWriteExt;
+
+    let prefix = r#"<doc property="dc:description" datatype="rdf:XMLLiteral">"#;
+    let mut input = prefix.as_bytes().to_vec();
+    input.resize(prefix.len() + RDF_XML_LITERAL_MAX_BYTES + 1, b'x');
+    input.extend_from_slice(b"&#13;");
+    let (mut sender, source) = tokio::io::duplex(input.len());
+    sender.write_all(&input).await.unwrap();
+    let result = read_xml(source, &config(input.len() + 1024, 16), async |_| {
+        Ok::<_, Infallible>(())
+    })
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::XmlLiteral(RdfXmlCanonicalError::InputTooLarge))
+    ));
 }
