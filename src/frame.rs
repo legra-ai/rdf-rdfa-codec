@@ -1,0 +1,280 @@
+//! Evaluation context of one element and its subject selection.
+
+use iri_rfc3987::{Iri, IriRef};
+use rdf_structural_model::{BlankNodeId, LanguageTag, Subject};
+
+use crate::attributes::Attributes;
+use crate::terms::{expanded, expanded_iri, resolve, tokens, xml_space};
+use crate::{Config, Error};
+
+#[derive(Default)]
+pub(crate) struct Frame {
+    pub(crate) vocab: Option<Option<Iri<String>>>,
+    pub(crate) base: Option<Iri<String>>,
+    /// Base for relative IRIs produced by prefix expansion, when it differs.
+    pub(crate) prefix_base: Option<Iri<String>>,
+    pub(crate) subject: Option<Subject>,
+    pub(crate) explicit_subject: bool,
+    pub(crate) resource: Option<Subject>,
+    pub(crate) language: Option<Option<LanguageTag>>,
+    pub(crate) prefixes: Vec<(String, String)>,
+    pub(crate) xml_namespaces: Vec<(String, String)>,
+    pub(crate) pending: Option<PendingLiteral>,
+    pub(crate) incomplete: Option<IncompleteRelationships>,
+    pub(crate) skip_element: bool,
+    pub(crate) list_owner: usize,
+}
+
+pub(crate) struct IncompleteRelationships {
+    pub(crate) inlist: bool,
+    pub(crate) rel: Option<String>,
+    pub(crate) rev: Option<String>,
+}
+
+pub(crate) struct PendingLiteral {
+    pub(crate) properties: String,
+    pub(crate) datatype: Option<Iri<String>>,
+    pub(crate) time_datatype: bool,
+    pub(crate) content: LiteralContent,
+    pub(crate) list_cells: Option<Vec<BlankNodeId>>,
+}
+
+pub(crate) enum LiteralContent {
+    Text(usize),
+    Xml(usize),
+}
+
+pub(crate) fn frame_and_property_object<E>(
+    parents: &[Frame],
+    attrs: &Attributes,
+    config: &Config,
+    element_end: u64,
+) -> Result<(Frame, Option<Subject>), Error<E>> {
+    let inherited_base = parents
+        .iter()
+        .rev()
+        .find_map(|frame| frame.base.as_ref())
+        .unwrap_or(&config.base);
+    let base = attrs
+        .base
+        .as_deref()
+        .map(|value| resolve(value, inherited_base))
+        .transpose()?;
+    let active_base = base.as_ref().unwrap_or(inherited_base);
+    let mut frame = Frame {
+        vocab: attrs
+            .vocab
+            .as_deref()
+            .map(|value| {
+                if value.is_empty() {
+                    Ok(None)
+                } else {
+                    resolve(value, active_base).map(Some)
+                }
+            })
+            .transpose()?,
+        language: attrs
+            .language
+            .as_ref()
+            .map(|tag| {
+                if tag.is_empty() {
+                    Ok(None)
+                } else {
+                    LanguageTag::try_new(tag.clone())
+                        .map(Some)
+                        .map_err(|_| Error::Syntax("invalid xml:lang"))
+                }
+            })
+            .transpose()?,
+        prefixes: attrs.namespaces.clone(),
+        ..Frame::default()
+    };
+    if let Some(prefixes) = attrs.prefix.as_deref() {
+        let mut pairs = tokens(prefixes);
+        while let Some(prefix) = pairs.next() {
+            let name = prefix
+                .strip_suffix(':')
+                .filter(|name| name.is_empty() || xsd_datatypes::Xml11Name::ncname(name))
+                .ok_or(Error::Syntax("invalid RDFa prefix name"))?;
+            let iri = pairs
+                .next()
+                .ok_or(Error::Syntax("missing RDFa prefix IRI"))?;
+            if !name.is_empty() && name != "_" {
+                IriRef::parse(iri).map_err(|_| Error::Syntax("invalid RDFa prefix IRI"))?;
+                frame.prefixes.push((name.to_lowercase(), iri.to_owned()));
+            }
+        }
+    }
+    if let Some(value) = attrs.about.as_deref() {
+        frame.subject = resource(value, active_base, &frame, parents, config)?;
+    }
+    frame.explicit_subject = frame.subject.is_some();
+    if !frame.explicit_subject && parents.is_empty() {
+        frame.subject = Some(Subject::Iri(resolve("", active_base)?));
+    }
+    let related = attrs.rel.is_some() || attrs.rev.is_some();
+    let iri_property =
+        attrs.property.is_some() && attrs.content.is_none() && attrs.datatype.is_none();
+    let mut endpoint = None;
+    if related || iri_property || !frame.explicit_subject {
+        if let Some(value) = attrs.resource.as_deref() {
+            endpoint = resource(value, active_base, &frame, parents, config)?;
+        }
+        if endpoint.is_none()
+            && let Some(value) = attrs.href.as_deref().or(attrs.src.as_deref())
+        {
+            endpoint = Some(Subject::Iri(resolve(value, active_base)?));
+        }
+    }
+    let mut property_object = None;
+    let typed_without_about = attrs.types.is_some() && !frame.explicit_subject;
+    let anonymous = || anonymous_resource(config, element_end);
+    if related {
+        let object = match endpoint {
+            Some(endpoint) => endpoint,
+            None if typed_without_about => anonymous()?,
+            None => {
+                frame.incomplete = Some(IncompleteRelationships {
+                    inlist: attrs.inlist,
+                    rel: attrs.rel.clone(),
+                    rev: attrs.rev.clone(),
+                });
+                anonymous()?
+            }
+        };
+        if typed_without_about && iri_property && attrs.about.is_none() {
+            property_object = Some(object.clone());
+        }
+        frame.resource = Some(object);
+    } else if let Some(endpoint) = endpoint {
+        if iri_property {
+            if typed_without_about && !parents.is_empty() {
+                frame.resource = Some(endpoint.clone());
+            }
+            property_object = Some(endpoint);
+        } else {
+            frame.subject = Some(endpoint);
+        }
+    } else if typed_without_about {
+        if iri_property {
+            let object = match frame.subject.as_ref() {
+                Some(subject) => subject.clone(),
+                None => {
+                    let blank = anonymous()?;
+                    frame.resource = Some(blank.clone());
+                    blank
+                }
+            };
+            if attrs.about.is_none() {
+                property_object = Some(object);
+            }
+        } else if frame.subject.is_none() {
+            frame.subject = Some(anonymous()?);
+        }
+    }
+    frame.skip_element =
+        frame.subject.is_none() && frame.resource.is_none() && attrs.property.is_none();
+    frame.base = base.or_else(|| parents.is_empty().then(|| config.base.clone()));
+    if parents.is_empty() {
+        frame.prefix_base = config.location.clone();
+    }
+    Ok((frame, property_object))
+}
+
+pub(crate) fn anonymous_resource<E>(
+    config: &Config,
+    element_end: u64,
+) -> Result<Subject, Error<E>> {
+    let scope = config.blank_node_scope.as_ref().ok_or(Error::Unsupported(
+        "anonymous resource requires a document scope",
+    ))?;
+    // Start events end at distinct offsets. A space is illegal in an explicit
+    // CURIE reference, so these labels cannot alias labels declared in the input.
+    let blank = BlankNodeId::try_new(scope.clone(), format!("generated {element_end}"))
+        .expect("generated labels are nonempty");
+    Ok(Subject::BlankNode(blank))
+}
+
+pub(crate) fn resource<E>(
+    value: &str,
+    base: &Iri<String>,
+    frame: &Frame,
+    parents: &[Frame],
+    config: &Config,
+) -> Result<Option<Subject>, Error<E>> {
+    let identifier = value.trim_matches(|c: char| c.is_ascii() && xml_space(c as u8));
+    let bracketed = identifier.starts_with('[');
+    let curie = if bracketed {
+        identifier[1..]
+            .strip_suffix(']')
+            .ok_or(Error::Syntax("unclosed RDFa safe CURIE"))?
+    } else {
+        identifier
+    };
+    if let Some(label) = curie.strip_prefix("_:") {
+        if label.starts_with("//") || IriRef::parse(label).is_err() {
+            if bracketed {
+                return Ok(None);
+            }
+            return Err(Error::Syntax("invalid blank-node CURIE reference"));
+        }
+        let scope = config.blank_node_scope.as_ref().ok_or(Error::Unsupported(
+            "blank-node CURIE requires a document scope",
+        ))?;
+        // The empty reference names one document-level node. Its internal
+        // label cannot be spelled by a labelled blank CURIE.
+        let label = if label.is_empty() {
+            "empty reference"
+        } else {
+            label
+        };
+        return BlankNodeId::try_new(scope.clone(), label.to_owned())
+            .map(|blank| Some(Subject::BlankNode(blank)))
+            .map_err(|_| Error::Syntax("invalid blank-node CURIE reference"));
+    }
+    match expanded(curie, std::iter::once(frame).chain(parents.iter().rev())) {
+        Some(value) if bracketed => Ok(expanded_iri::<E>(value, base).ok().map(Subject::Iri)),
+        Some(value) => expanded_iri(value, base).map(|iri| Some(Subject::Iri(iri))),
+        None if bracketed => Ok(None),
+        None => resolve(identifier, base).map(|iri| Some(Subject::Iri(iri))),
+    }
+}
+pub(crate) fn current_subject(frames: &[Frame]) -> &Subject {
+    let (current, parents) = frames
+        .split_last()
+        .expect("a statement belongs to an element");
+    current
+        .subject
+        .as_ref()
+        .or_else(|| {
+            parents
+                .iter()
+                .rev()
+                .find_map(|frame| frame.resource.as_ref().or(frame.subject.as_ref()))
+        })
+        .expect("document frame establishes an RDFa subject")
+}
+
+pub(crate) fn list_owner(parents: &[Frame], frame: &Frame) -> usize {
+    let Some(parent) = parents.last() else {
+        return 0;
+    };
+    if frame.skip_element {
+        return parent.list_owner;
+    }
+    let parent_object = parents
+        .iter()
+        .rev()
+        .find_map(|parent| parent.resource.as_ref().or(parent.subject.as_ref()));
+    let subject = frame.subject.as_ref().or(parent_object);
+    let inherited_subject = current_subject(&parents[..=parent.list_owner]);
+    // A changed new subject creates a new mapping. A subject inherited from
+    // a relationship object also needs a fresh mapping if the old map belongs
+    // to a different subject (test-suite case 0226).
+    if subject.is_some_and(|subject| Some(subject) != parent_object || subject != inherited_subject)
+    {
+        parents.len()
+    } else {
+        parent.list_owner
+    }
+}

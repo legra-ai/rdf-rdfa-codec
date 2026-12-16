@@ -1,32 +1,23 @@
+mod support;
+
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
 use oxigraph::io::{RdfFormat, RdfParser};
-use oxigraph::model::{BlankNode, GraphName, Literal, NamedNode, Quad, Term};
+use oxigraph::model::{GraphName, Literal, NamedNode, Quad, Term};
 use oxigraph::sparql::{QueryResults, SparqlEvaluator};
 use oxigraph::store::Store;
-use rdf_rdfa_codec::{Config, Error, read_xml};
-use rdf_structural_model::{LiteralFacets, Subject, Term as RdfTerm, Triple};
+use rdf_rdfa_codec::{ByteLimit, Config, Error, read_xml};
 use regex::Regex;
 use serde_json::Value;
+use support::{evaluate, insert};
 
 const FIXTURES: &str = include_str!("w3c/xml-fixtures.jsonl");
 const MANIFEST: &str = include_str!("w3c/manifest.ttl");
 const BASELINE: &str = include_str!("w3c/xml-baseline.tsv");
 const SUITE: &str = "http://rdfa.info/test-suite/test-cases/rdfa1.1/xml";
-
-fn evaluate(store: &Store, query: &str, base: &str) -> QueryResults<'static> {
-    SparqlEvaluator::new()
-        .with_base_iri(base)
-        .unwrap()
-        .parse_query(query)
-        .unwrap_or_else(|error| panic!("query for {base}: {error}"))
-        .on_store(store)
-        .execute()
-        .unwrap()
-}
 
 fn render_paths(source: &str, rewrite: &Regex) -> String {
     rewrite
@@ -80,49 +71,6 @@ fn render_xml(markup: &str, rewrite: &Regex) -> String {
     };
     let body = render_paths(&body, rewrite);
     format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<root{prefix}{attributes}>\n{body}</root>")
-}
-
-fn insert(store: &Store, triple: &Triple) {
-    let blank = |label: &str| {
-        BlankNode::new(format!(
-            "b{}",
-            label
-                .bytes()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
-        ))
-        .unwrap()
-    };
-    let named = |iri: &str| NamedNode::new(iri).unwrap();
-    let subject = match triple.subject() {
-        Subject::Iri(iri) => named(iri.as_str()).into(),
-        Subject::BlankNode(id) => blank(id.label()).into(),
-        Subject::Extension(never) => match *never {},
-    };
-    let object = match triple.object() {
-        RdfTerm::Iri(iri) => Term::from(named(iri.as_str())),
-        RdfTerm::BlankNode(id) => Term::from(blank(id.label())),
-        RdfTerm::Literal(literal) => Term::from(match literal.metadata().facets() {
-            LiteralFacets::None => Literal::new_typed_literal(
-                literal.lexical(),
-                named(literal.metadata().datatype().as_str()),
-            ),
-            LiteralFacets::Language(language) => {
-                Literal::new_language_tagged_literal(literal.lexical(), language.as_str()).unwrap()
-            }
-            LiteralFacets::Directional { .. } => panic!("unexpected directional RDFa literal"),
-        }),
-        RdfTerm::Triple(_) => panic!("unexpected RDFa triple term"),
-        RdfTerm::Extension(never) => match *never {},
-    };
-    store
-        .insert(&Quad {
-            subject,
-            predicate: named(triple.predicate().as_str()),
-            object,
-            graph_name: GraphName::DefaultGraph,
-        })
-        .unwrap();
 }
 
 #[tokio::test]
@@ -186,7 +134,7 @@ async fn qualifies_the_pinned_xml_rdfa_manifest() {
                 .unwrap_or_else(|error| panic!("query for {base}: {error}"));
             let config = Config::new(
                 Iri::parse_owned(base.clone()).unwrap(),
-                NonZeroUsize::new(1024 * 1024).unwrap(),
+                ByteLimit::new(NonZeroUsize::new(1024 * 1024).unwrap()),
                 NonZeroUsize::new(128).unwrap(),
             )
             .with_blank_node_scope(Iri::parse_owned(base.clone()).unwrap());
@@ -245,7 +193,7 @@ async fn qualifies_pinned_inlist_cases_with_the_xml_wrapper() {
         let graph = Store::new().unwrap();
         let config = Config::new(
             iri.clone(),
-            NonZeroUsize::new(65_536).unwrap(),
+            ByteLimit::new(NonZeroUsize::new(65_536).unwrap()),
             NonZeroUsize::new(64).unwrap(),
         )
         .with_blank_node_scope(iri);
