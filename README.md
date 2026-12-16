@@ -22,7 +22,8 @@ Descendant properties of this form keep the subject. Named safe CURIEs such as
 `[ex:item]` expand in `about` and `resource`. Labelled blank CURIEs such as `[_:item]` and
 `_:item` use the caller-assigned document scope from
 `Config::with_blank_node_scope`. Use a distinct scope for each independent
-document. Missing scopes and unresolved safe CURIEs return a terminal error.
+document. The empty reference `_:` names one blank node in that document.
+Prefix declarations accept Unicode XML NCNames. Missing scopes and unresolved safe CURIEs return a terminal error.
 The [RDFa Core initial context](https://www.w3.org/2011/rdfa-context/rdfa-1.1)
 is embedded. A scoped `vocab` expands unprefixed terms and emits a
 `rdfa:usesVocabulary` statement about the active XML base. An empty
@@ -48,7 +49,7 @@ Incomplete `rel` and `rev` relationships can complete against each
 child branch, including through elements without RDFa statements. Their
 placeholder blank nodes require a document scope.
 
-This subset rejects vocabulary entailment, XML literals, and empty blank-node CURIE references.
+This subset rejects vocabulary entailment and XML literals.
 HTML and XHTML host-language processing, RDFa 1.0, and official suite qualification
 remain open. The tests exercise the RDFa Core literal and context rules
 through the public asynchronous reader.
