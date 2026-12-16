@@ -359,3 +359,42 @@ async fn named_iri_endpoints_follow_resource_href_src_precedence() {
         &Term::Literal(Literal::string("literal"))
     );
 }
+
+#[tokio::test]
+async fn default_vocabulary_is_scoped_and_declared_on_the_base_iri() {
+    let xml = br#"<doc about="urn:subject" xml:base="dir/" vocab="../vocab/">
+        <label property="na&#xEF;ve/path" content="first"/>
+        <nested vocab="urn:inner:"><label property="label" content="second"/></nested>
+        <reset vocab=""><label property="dc:title" content="third"/></reset>
+        <label property="label" content="fourth"/>
+    </doc>"#;
+    let mut triples = Vec::new();
+    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    let declaration = "http://www.w3.org/ns/rdfa#usesVocabulary";
+    assert_eq!(
+        triples
+            .iter()
+            .map(|t| t.predicate().as_str())
+            .collect::<Vec<_>>(),
+        [
+            declaration,
+            "https://example.org/vocab/naïve/path",
+            declaration,
+            "urn:inner:label",
+            "http://purl.org/dc/terms/title",
+            "https://example.org/vocab/label",
+        ]
+    );
+    let base = Subject::Iri(Iri::parse_owned("https://example.org/dir/".into()).unwrap());
+    assert_eq!(triples[0].subject(), &base);
+    assert_eq!(triples[2].subject(), &base);
+    assert_eq!(
+        triples[0].object(),
+        &Term::Iri(Iri::parse_owned("https://example.org/vocab/".into()).unwrap())
+    );
+}
