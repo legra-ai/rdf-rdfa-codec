@@ -2,13 +2,13 @@ use std::convert::Infallible;
 use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
-use rdf_rdfa_codec::{Config, Error, read_xml};
+use rdf_rdfa_codec::{ByteLimit, Config, Error, read_xml};
 use rdf_structural_model::{LanguageTag, Literal, Subject, Term, Triple};
 
 fn config(bytes: usize, depth: usize) -> Config {
     Config::new(
         Iri::parse_owned("https://example.org/doc".to_owned()).unwrap(),
-        NonZeroUsize::new(bytes).unwrap(),
+        ByteLimit::new(NonZeroUsize::new(bytes).unwrap()),
         NonZeroUsize::new(depth).unwrap(),
     )
 }

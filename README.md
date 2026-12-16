@@ -34,8 +34,8 @@ is embedded. A scoped `vocab` expands unprefixed terms and emits a
 no IRI, so it does not suppress other tokens in the same attribute. Parsing does not fetch
 external resources.
 
-The reader takes a Tokio `AsyncRead`, a document byte limit, a nesting
-limit, and an async triple consumer. It awaits each consumer call before
+The reader takes a Tokio `AsyncRead`, a `ByteLimit` for the document, a
+nesting limit, and an async triple consumer. It awaits each consumer call before
 processing another triple, with up to 8 KiB of input read-ahead. XML token
 size and the shared buffer for open text-valued properties are bounded by
 the document byte limit. A terminal error leaves
@@ -69,11 +69,59 @@ Child elements retain their effective namespace bindings, and their RDFa
 statements are still extracted. CDATA, references, comments and processing
 instructions preserve their XML content. Overlapping XML literals share one
 bounded capture buffer.
-HTML and XHTML host-language processing and RDFa 1.0 remain open.
-The [pinned XML+RDFa 1.1 qualification](tests/w3c/SOURCE.md) runs all 126
+RDFa 1.0 remains open.
+The [pinned HTML+RDFa and XHTML+RDFa qualification](tests/w3c/SOURCE.md#pinned-htmlrdfa-11-and-xhtmlrdfa-11-qualification)
+matches 170 of 170 `html5`, 176 of 177 `xhtml5` and 180 of 181 `xhtml1`
+cases. The [pinned XML+RDFa 1.1 qualification](tests/w3c/SOURCE.md) runs all 126
 applicable suite cases. The baseline records 126 matches, with no unsupported inputs, parser failures or wrong ASK results. The tests exercise the RDFa Core literal and context rules
 through the public asynchronous reader. Ten separately adapted list cases
 pass through the XML wrapper. Two also require exact expected graph equality.
+
+## HTML+RDFa and XHTML+RDFa readers
+
+`read_html` reads HTML+RDFa 1.1 in the HTML syntax. `read_xhtml` reads the
+XML syntax of HTML+RDFa 1.1, and `read_xhtml1` reads XHTML+RDFa 1.1. They
+take the same arguments as `read_xml` and run the same RDFa Core
+processing with these host-language rules:
+
+- `<base href>` sets the document base. Its fragment is dropped, and
+  `xml:base` is ignored. Relative IRIs from prefix expansion resolve
+  against the document location.
+- `lang` supplies the language when `xml:lang` is absent on an element.
+- `head` and `body` with `typeof` and no `about` describe the document.
+- In HTML+RDFa, `<time>` uses `datetime` or its text as the value. Without
+  `datatype`, the value is typed as `xsd:date`, `xsd:time`,
+  `xsd:dateTime`, `xsd:gYearMonth`, `xsd:gYear` or `xsd:duration` by its
+  lexical form, and is otherwise a plain literal. `content` wins.
+- In HTML+RDFa, `rel` and `rev` beside `property` keep only CURIE and
+  IRI values.
+- In HTML+RDFa, a resource that has an `rdfa:copy` link to an
+  `rdfa:Pattern` receives the pattern's statements. Referenced patterns and
+  their `rdfa:copy` links are removed. Unreferenced patterns stay.
+- XHTML+RDFa 1.1 adds the XHTML vocabulary terms, such as `next` and
+  `stylesheet`, to the initial context. HTML+RDFa uses the RDFa Core
+  initial context.
+- The XHTML readers accept a DOCTYPE without an internal subset.
+
+HTML parsing can move nodes across subject scopes through foster
+parenting, implied elements and the adoption agency algorithm. A single
+event pass cannot see those moves, so `read_html` first builds the
+complete tree with the [html5ever](https://crates.io/crates/html5ever)
+HTML5 tree builder. RDFa processing then reads a namespace-well-formed XML
+view of that tree, serialized one node at a time. Attributes without an
+XML form are left out of that view, and so are XLink attributes. Element
+names or characters without an XML form make the document unsupported.
+
+Memory is bounded per document. The `ByteLimit` caps the input that is
+read. `Config::with_node_limit` takes a `NodeLimit` that caps the settled
+tree, counting elements, text runs and comments, including implied
+elements and clones. The default is 65,536 nodes. The tree builder
+receives input in 8 KiB slices and stops when the tree passes the limit.
+The XHTML readers keep the input bytes so that `<base>` applies to the
+whole document. Property copying replays the same document a second time.
+Retained pattern statements are charged against the byte limit. A reader
+holds one document and releases it before it returns, so memory does not
+accumulate across documents.
 
 ## Standards and conformance targets
 

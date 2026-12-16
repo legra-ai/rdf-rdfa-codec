@@ -1,0 +1,254 @@
+use std::convert::Infallible;
+use std::num::NonZeroUsize;
+
+use iri_rfc3987::Iri;
+use rdf_rdfa_codec::{
+    ByteLimit, Config, Error, NodeLimit, read_html, read_xhtml, read_xhtml1, read_xml,
+};
+use rdf_structural_model::{LanguageTag, Literal, Subject, Term, Triple};
+
+const DOC: &str = "https://example.org/doc";
+
+fn config(bytes: usize) -> Config {
+    Config::new(
+        Iri::parse_owned(DOC.to_owned()).unwrap(),
+        ByteLimit::new(NonZeroUsize::new(bytes).unwrap()),
+        NonZeroUsize::new(64).unwrap(),
+    )
+    .with_blank_node_scope(Iri::parse_owned(DOC.to_owned()).unwrap())
+}
+
+async fn html(document: &str, config: &Config) -> Result<Vec<Triple>, Error<Infallible>> {
+    let mut triples = Vec::new();
+    read_html(document.as_bytes(), config, async |triple| {
+        triples.push(triple);
+        Ok(())
+    })
+    .await?;
+    Ok(triples)
+}
+
+fn iri(value: &str) -> Iri<String> {
+    Iri::parse_owned(value.to_owned()).unwrap()
+}
+
+fn tag(value: &str) -> LanguageTag {
+    LanguageTag::try_new(value.to_owned()).unwrap()
+}
+
+fn find<'a>(triples: &'a [Triple], predicate: &str) -> &'a Triple {
+    triples
+        .iter()
+        .find(|triple| triple.predicate().as_str() == predicate)
+        .unwrap_or_else(|| panic!("no statement with {predicate} in {triples:?}"))
+}
+
+#[tokio::test]
+async fn foster_parented_content_leaves_the_table_subject() {
+    let document = r#"<!DOCTYPE html><body>
+        <table about="urn:table"><span property="dc:title">Moved</span><tr><td property="dc:subject">Cell</td></tr></table>"#;
+    let triples = html(document, &config(4096)).await.unwrap();
+    let moved = find(&triples, "http://purl.org/dc/terms/title");
+    assert_eq!(moved.subject(), &Subject::Iri(iri(DOC)));
+    let cell = find(&triples, "http://purl.org/dc/terms/subject");
+    assert_eq!(cell.subject(), &Subject::Iri(iri("urn:table")));
+}
+
+#[tokio::test]
+async fn misnested_formatting_follows_the_settled_tree() {
+    let document =
+        r#"<p about="urn:a"><b>one<p about="urn:b"><span property="dc:title">two</span></b>"#;
+    let triples = html(document, &config(4096)).await.unwrap();
+    let title = find(&triples, "http://purl.org/dc/terms/title");
+    assert_eq!(title.subject(), &Subject::Iri(iri("urn:b")));
+    assert_eq!(title.object(), &Term::Literal(Literal::string("two")));
+}
+
+#[tokio::test]
+async fn the_byte_limit_bounds_the_document() {
+    let document = format!("<p property=\"dc:title\">{}</p>", "x".repeat(256));
+    let result = html(&document, &config(128)).await;
+    assert!(
+        matches!(result, Err(Error::InputLimit { limit: 128 })),
+        "{result:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_node_limit_bounds_the_settled_tree() {
+    let document = "<div></div>".repeat(64);
+    let limited = config(4096).with_node_limit(NodeLimit::new(NonZeroUsize::new(16).unwrap()));
+    let result = html(&document, &limited).await;
+    assert!(
+        matches!(result, Err(Error::NodeLimit { limit: 16 })),
+        "{result:?}"
+    );
+    assert!(html(&document, &config(4096)).await.is_ok());
+}
+
+#[tokio::test]
+async fn implied_elements_count_against_the_node_limit() {
+    // Four input tags settle into html, head, body, table, tbody, tr and td.
+    let document = "<table><td>a</td></table>";
+    let limited = config(4096).with_node_limit(NodeLimit::new(NonZeroUsize::new(6).unwrap()));
+    let result = html(document, &limited).await;
+    assert!(
+        matches!(result, Err(Error::NodeLimit { limit: 6 })),
+        "{result:?}"
+    );
+}
+
+#[tokio::test]
+async fn base_element_applies_to_the_whole_document() {
+    let document = r#"<html about="page"><head><link rel="license" href="lic"><base href="https://example.com/dir/x#frag"></head></html>"#;
+    let triples = html(document, &config(4096)).await.unwrap();
+    let license = find(&triples, "http://www.w3.org/1999/xhtml/vocab#license");
+    assert_eq!(
+        license.subject(),
+        &Subject::Iri(iri("https://example.com/dir/page"))
+    );
+    assert_eq!(
+        license.object(),
+        &Term::Iri(iri("https://example.com/dir/lic"))
+    );
+}
+
+#[tokio::test]
+async fn lang_applies_and_xml_lang_takes_precedence() {
+    let document = r#"<div lang="de"><span property="dc:title">Hallo</span><span lang="hu" xml:lang="fr" property="dc:subject">chat</span></div>"#;
+    let triples = html(document, &config(4096)).await.unwrap();
+    let Term::Literal(title) = find(&triples, "http://purl.org/dc/terms/title").object() else {
+        panic!("literal title")
+    };
+    assert_eq!(title, &Literal::language_tagged("Hallo", tag("de")));
+    let Term::Literal(subject) = find(&triples, "http://purl.org/dc/terms/subject").object() else {
+        panic!("literal subject")
+    };
+    assert_eq!(subject, &Literal::language_tagged("chat", tag("fr")));
+}
+
+#[tokio::test]
+async fn time_values_are_typed_by_lexical_form() {
+    let document = r#"<time property="ex:a" datetime="2012-03-18">March</time>
+        <time property="ex:b">00:00:00</time>
+        <time property="ex:c" datetime="P1D"></time>
+        <time property="ex:d" datetime="2012-03-18" datatype="xsd:string"></time>
+        <time property="ex:e"> 2012</time>"#;
+    let document = format!("<body prefix=\"ex: https://example.org/\">{document}</body>");
+    let triples = html(&document, &config(4096)).await.unwrap();
+    for (predicate, lexical, datatype) in [
+        ("a", "2012-03-18", "date"),
+        ("b", "00:00:00", "time"),
+        ("c", "P1D", "duration"),
+        ("d", "2012-03-18", "string"),
+        ("e", " 2012", "string"),
+    ] {
+        let Term::Literal(literal) =
+            find(&triples, &format!("https://example.org/{predicate}")).object()
+        else {
+            panic!("literal {predicate}")
+        };
+        assert_eq!(literal.lexical(), lexical);
+        assert_eq!(
+            literal.metadata().datatype().as_str(),
+            format!("http://www.w3.org/2001/XMLSchema#{datatype}")
+        );
+    }
+}
+
+#[tokio::test]
+async fn patterns_are_copied_and_removed_when_referenced() {
+    let document = r#"<body vocab="http://schema.org/">
+        <div resource="urn:person" typeof="Person"><link property="rdfa:copy" resource="urn:pattern"></div>
+        <p resource="urn:pattern" typeof="rdfa:Pattern"><span property="name">Amanda</span></p>
+        <p resource="urn:unused" typeof="rdfa:Pattern"><span property="name">Lola</span></p></body>"#;
+    let triples = html(document, &config(4096)).await.unwrap();
+    let named: Vec<_> = triples
+        .iter()
+        .filter(|triple| triple.predicate().as_str() == "http://schema.org/name")
+        .map(|triple| triple.subject().clone())
+        .collect();
+    assert_eq!(
+        named,
+        [
+            Subject::Iri(iri("urn:unused")),
+            Subject::Iri(iri("urn:person"))
+        ]
+    );
+    assert!(
+        triples
+            .iter()
+            .all(|triple| triple.predicate().as_str() != "http://www.w3.org/ns/rdfa#copy")
+    );
+}
+
+#[tokio::test]
+async fn retained_patterns_are_bounded_by_the_byte_limit() {
+    let vocabulary = format!("https://example.org/{}/", "v".repeat(200));
+    let properties = "<span property=\"a\">1</span>".repeat(4);
+    let document = format!(
+        "<body vocab=\"{vocabulary}\"><div about=\"urn:x\"><link property=\"rdfa:copy\" \
+         resource=\"urn:p\"></div><p resource=\"urn:p\" typeof=\"rdfa:Pattern\">{properties}</p></body>"
+    );
+    let result = html(&document, &config(document.len())).await;
+    assert!(
+        matches!(result, Err(Error::PatternLimit { .. })),
+        "{result:?}"
+    );
+}
+
+#[tokio::test]
+async fn link_types_beside_property_are_ignored() {
+    let document = r#"<p vocab="http://schema.org/" typeof="Person"><a href="https://example.org/" property="homepage" rel="nofollow">x</a></p>"#;
+    let triples = html(document, &config(4096)).await.unwrap();
+    let homepage = find(&triples, "http://schema.org/homepage");
+    assert_eq!(homepage.object(), &Term::Iri(iri("https://example.org/")));
+}
+
+#[tokio::test]
+async fn xhtml_vocabulary_terms_belong_to_xhtml1_only() {
+    let document = br#"<html xmlns="http://www.w3.org/1999/xhtml"><body><a rel="next" href="n">n</a></body></html>"#;
+    let mut xhtml1 = Vec::new();
+    read_xhtml1(document.as_slice(), &config(4096), async |triple| {
+        xhtml1.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        xhtml1[0].predicate().as_str(),
+        "http://www.w3.org/1999/xhtml/vocab#next"
+    );
+    let mut xhtml5 = Vec::new();
+    read_xhtml(document.as_slice(), &config(4096), async |triple| {
+        xhtml5.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert!(xhtml5.is_empty(), "{xhtml5:?}");
+}
+
+#[tokio::test]
+async fn typed_head_and_body_describe_the_document() {
+    let document =
+        r#"<html><head typeof="foaf:Document"></head><body typeof="foaf:Page"></body></html>"#;
+    let triples = html(document, &config(4096)).await.unwrap();
+    assert_eq!(triples.len(), 2);
+    for triple in &triples {
+        assert_eq!(triple.subject(), &Subject::Iri(iri(DOC)));
+    }
+}
+
+#[tokio::test]
+async fn the_xml_host_keeps_core_rules() {
+    let document = br#"<doc><time property="dc:date" datetime="2012-03-18">x</time></doc>"#;
+    let mut triples = Vec::new();
+    read_xml(document.as_slice(), &config(4096), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples[0].object(), &Term::Literal(Literal::string("x")));
+}

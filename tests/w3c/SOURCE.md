@@ -36,7 +36,8 @@ on text-only XML literals. Cases `0140`, `0180`, and `0319` cover
 non-IRI predicate tokens, the reserved default prefix, and relative
 prefix bindings respectively.
 No selected case requires an unsupported suite option at this revision.
-Separate HTML, XHTML, SVG, and RDFa 1.0 qualification remains open.
+HTML+RDFa and XHTML+RDFa qualification is described below. SVG and RDFa 1.0
+qualification remain open.
 
 Run `cargo test --locked --test w3c_xml -- --nocapture` to see the report.
 
@@ -61,3 +62,32 @@ In 0227 the target uses an explicit subject following an incomplete
 relationship. Skipped wrappers pass the mapping through, and completing
 an incomplete list relationship always appends to the mapping captured
 where that relationship was declared.
+
+## Pinned HTML+RDFa 1.1 and XHTML+RDFa 1.1 qualification
+
+`html-fixtures.jsonl` contains the unchanged UTF-8 `tests/<id>.txt` and
+`tests/<id>.sparql` strings of every case at the same revision whose
+manifest entry has version `rdfa1.1` and host language `html5`, `xhtml5`
+or `xhtml1`. SHA-256 is
+`6d07e028a03f1a4a86c7727671351bc91d814ee24181422cb15ad8a379f642dd`.
+Cases tagged `html5-invalid` or `xhtml5-invalid` are not selected.
+The `w3c_html` harness reproduces the HTML and XHTML wrappers of the same
+suite renderer, with the case URL as input and query base and as the
+blank-node scope. `html5` cases run through `read_html`, `xhtml5` cases
+through `read_xhtml` and `xhtml1` cases through `read_xhtml1`.
+
+| Suite | Cases | Matching ASK | Unsupported | Parser failure | Wrong ASK |
+|---|---:|---:|---:|---:|---:|
+| [html5](html5-baseline.tsv) | 170 | 170 | 0 | 0 | 0 |
+| [xhtml5](xhtml5-baseline.tsv) | 177 | 176 | 0 | 0 | 1 |
+| [xhtml1](xhtml1-baseline.tsv) | 181 | 180 | 0 | 0 | 1 |
+
+The remaining wrong ASK is case `0198` in both XHTML suites. Its query
+requires one exact XML literal lexical form, which puts attributes before
+namespace declarations and declares the RDFa `prefix` mappings as XML
+namespaces. The reader emits the canonical XML literal form shared with the
+XML suite, which orders namespace declarations first and declares only XML
+namespaces in scope. Matching the query would require a non-canonical
+serialization, so the case stays recorded as a wrong ASK.
+
+Run `cargo test --locked --test w3c_html -- --nocapture` to see the reports.
