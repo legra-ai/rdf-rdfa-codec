@@ -357,7 +357,7 @@ fn attributes<E>(
                 Iri::parse(value.as_ref()).map_err(|_| Error::Syntax("invalid namespace IRI"))?;
                 attrs
                     .namespaces
-                    .push((prefix.to_ascii_lowercase(), value.into_owned()));
+                    .push((prefix.to_lowercase(), value.into_owned()));
             }
             continue;
         }
@@ -444,16 +444,14 @@ fn frame_and_property_object<E>(
         while let Some(prefix) = pairs.next() {
             let name = prefix
                 .strip_suffix(':')
-                .filter(|name| ascii_ncname(name))
+                .filter(|name| xsd_datatypes::Xml11Name::ncname(name))
                 .ok_or(Error::Syntax("invalid RDFa prefix name"))?;
             let iri = pairs
                 .next()
                 .ok_or(Error::Syntax("missing RDFa prefix IRI"))?;
             if name != "_" {
                 Iri::parse(iri).map_err(|_| Error::Unsupported("relative RDFa prefix IRI"))?;
-                frame
-                    .prefixes
-                    .push((name.to_ascii_lowercase(), iri.to_owned()));
+                frame.prefixes.push((name.to_lowercase(), iri.to_owned()));
             }
         }
     }
@@ -559,15 +557,19 @@ fn resource<E>(
         identifier
     };
     if let Some(label) = curie.strip_prefix("_:") {
-        if label.is_empty() {
-            return Err(Error::Unsupported("empty blank-node CURIE reference"));
-        }
         if label.starts_with("//") || IriRef::parse(label).is_err() {
             return Err(Error::Syntax("invalid blank-node CURIE reference"));
         }
         let scope = config.blank_node_scope.as_ref().ok_or(Error::Unsupported(
             "blank-node CURIE requires a document scope",
         ))?;
+        // The empty reference names one document-level node. Its internal
+        // label cannot be spelled by a labelled blank CURIE.
+        let label = if label.is_empty() {
+            "empty reference"
+        } else {
+            label
+        };
         return BlankNodeId::try_new(scope.clone(), label.to_owned())
             .map(Subject::BlankNode)
             .map_err(|_| Error::Syntax("invalid blank-node CURIE reference"));
@@ -716,10 +718,11 @@ fn expanded<'a>(token: &str, frames: impl Iterator<Item = &'a Frame>) -> Option<
     let namespace = if prefix.is_empty() {
         XHTML_VOCAB
     } else {
+        let prefix = prefix.to_lowercase();
         frames
             .flat_map(|frame| frame.prefixes.iter().rev())
-            .find_map(|(key, value)| key.eq_ignore_ascii_case(prefix).then_some(value.as_str()))
-            .or_else(|| initial_context::prefix(prefix))?
+            .find_map(|(key, value)| (key == &prefix).then_some(value.as_str()))
+            .or_else(|| initial_context::prefix(&prefix))?
     };
     Some(format!("{namespace}{reference}"))
 }
@@ -742,14 +745,6 @@ fn tokens(text: &str) -> impl Iterator<Item = &str> {
 
 fn xml_space(byte: u8) -> bool {
     matches!(byte, b' ' | b'\r' | b'\n' | b'\t')
-}
-
-fn ascii_ncname(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    bytes
-        .next()
-        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
-        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
 fn xml_char(c: char) -> bool {

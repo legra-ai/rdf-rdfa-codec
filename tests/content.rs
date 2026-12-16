@@ -685,3 +685,56 @@ async fn incomplete_relationships_complete_for_each_branch_through_wrappers() {
                 && triple.predicate().as_str() == "urn:outer:name")
     );
 }
+
+#[tokio::test]
+async fn empty_blank_curies_share_a_distinct_document_identity() {
+    let xml = br#"<doc about="urn:parent">
+        <entry rel="dc:relation" resource="[_:]"/>
+        <entry about="_:" property="dc:title">Default blank</entry>
+        <entry about="_:empty%20reference" property="dc:title">Labelled blank</entry>
+        <entry typeof="foaf:Person"/>
+    </doc>"#;
+    let scope = Iri::parse_owned("urn:scope".into()).unwrap();
+    let config = config(4096, 16).with_blank_node_scope(scope.clone());
+    let mut triples = Vec::new();
+    read_xml(xml.as_slice(), &config, async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 4);
+    let Term::BlankNode(default) = triples[0].object() else {
+        panic!("empty CURIE did not produce a blank");
+    };
+    assert_eq!(default.scope(), &scope);
+    assert_eq!(triples[1].subject(), &Subject::BlankNode(default.clone()));
+    assert_ne!(triples[1].subject(), triples[2].subject());
+    assert_ne!(triples[1].subject(), triples[3].subject());
+}
+
+#[tokio::test]
+async fn unicode_curie_prefixes_use_the_same_case_rules_as_ascii() {
+    let xml = r#"<doc xmlns:É="urn:namespace:" prefix="É: urn:prefix:" about="[é:item]">
+        <entry property="É:name" content="First"/>
+        <entry prefix="é: urn:child:" property="É:name" content="Second"/>
+        <entry property="é:name" content="Third"/>
+    </doc>"#;
+    let mut triples = Vec::new();
+    read_xml(xml.as_bytes(), &config(4096, 16), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 3);
+    let subject = Subject::Iri(Iri::parse_owned("urn:prefix:item".into()).unwrap());
+    for (triple, expected) in
+        triples
+            .iter()
+            .zip(["urn:prefix:name", "urn:child:name", "urn:prefix:name"])
+    {
+        assert_eq!(triple.subject(), &subject);
+        assert_eq!(triple.predicate().as_str(), expected);
+    }
+}
