@@ -65,6 +65,8 @@ struct Attributes {
     rel: Option<String>,
     rev: Option<String>,
     resource: Option<String>,
+    href: Option<String>,
+    src: Option<String>,
     namespaces: Vec<(String, String)>,
 }
 
@@ -328,8 +330,8 @@ fn attributes<E>(
                 "vocab" => return Err(Error::Unsupported("vocab")),
                 "inlist" => return Err(Error::Unsupported("inlist")),
                 "resource" => &mut attrs.resource,
-                "href" => return Err(Error::Unsupported("href")),
-                "src" => return Err(Error::Unsupported("src")),
+                "href" => &mut attrs.href,
+                "src" => &mut attrs.src,
                 _ => continue,
             },
         };
@@ -396,24 +398,35 @@ fn frame_and_property_object<E>(
         None if parents.is_empty() => Some(resolve("", active_base)?),
         None => None,
     };
+    let endpoint = attrs
+        .resource
+        .as_deref()
+        .map(|value| (value, true))
+        .or_else(|| attrs.href.as_deref().map(|value| (value, false)))
+        .or_else(|| attrs.src.as_deref().map(|value| (value, false)));
+    let resolve_endpoint = |(value, is_resource)| {
+        if is_resource {
+            named_resource(value, active_base, &frame, parents)
+        } else {
+            resolve(value, active_base)
+        }
+    };
     let mut property_object = None;
     if attrs.rel.is_some() || attrs.rev.is_some() {
-        let resource = attrs
-            .resource
-            .as_deref()
+        let endpoint = endpoint
             .filter(|_| attrs.about.is_some())
             .ok_or(Error::Unsupported(
                 "relationship without about and resource",
             ))?;
-        frame.resource = Some(named_resource(resource, active_base, &frame, parents)?);
-    } else if let Some(resource) = attrs.resource.as_deref() {
+        frame.resource = Some(resolve_endpoint(endpoint)?);
+    } else if let Some(endpoint) = endpoint {
         if attrs.property.is_none() || attrs.about.is_none() {
             return Err(Error::Unsupported(
                 "resource without explicit property subject",
             ));
         }
         if attrs.content.is_none() && attrs.datatype.is_none() {
-            property_object = Some(named_resource(resource, active_base, &frame, parents)?);
+            property_object = Some(resolve_endpoint(endpoint)?);
         }
     }
     frame.base = base;

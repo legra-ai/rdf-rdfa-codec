@@ -321,3 +321,41 @@ async fn resource_property_sink_is_awaited_before_the_element_closes() {
         std::task::Poll::Ready(Err(Error::Sink("sink refusal")))
     ));
 }
+
+#[tokio::test]
+async fn named_iri_endpoints_follow_resource_href_src_precedence() {
+    let xml = br#"<doc xml:base="links/" prefix="ex: urn:expanded:">
+        <a about="urn:s" property="dc:relation" resource="chosen" href="ignored" src="ignored"/>
+        <a about="urn:s" rel="dc:relation" href="next" src="ignored"/>
+        <a about="urn:s" rev="dc:relation" src="ex:literal-iri"/>
+        <a about="urn:s" property="dc:relation" href="ignored" content="literal"/>
+    </doc>"#;
+    let mut triples = Vec::new();
+    read_xml(xml.as_slice(), &config(4096, 16), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 4);
+    for (index, value) in [
+        "https://example.org/links/chosen",
+        "https://example.org/links/next",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            triples[index].object(),
+            &Term::Iri(Iri::parse_owned(value.into()).unwrap())
+        );
+    }
+    assert_eq!(
+        triples[2].subject(),
+        &Subject::Iri(Iri::parse_owned("ex:literal-iri".into()).unwrap())
+    );
+    assert_eq!(
+        triples[3].object(),
+        &Term::Literal(Literal::string("literal"))
+    );
+}
