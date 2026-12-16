@@ -13,6 +13,7 @@ include = ["/src", "/tests", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICEN
 
 [dependencies]
 html5ever = "0.40.1"
+iri-namespace = "0.2.25"
 iri-rfc3987 = "0.3.22"
 quick-xml = { version = "0.42.0", features = ["async-tokio"] }
 rdf-reasoning = "2.23.13"
