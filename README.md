@@ -23,7 +23,8 @@ Descendant properties of this form keep the subject. Named safe CURIEs such as
 `_:item` use the caller-assigned document scope from
 `Config::with_blank_node_scope`. Use a distinct scope for each independent
 document. The empty reference `_:` names one blank node in that document.
-Prefix declarations accept Unicode XML NCNames. XML namespace bindings are
+Prefix declarations accept Unicode XML NCNames. Relative prefix bindings
+retain their spelling until expansion against the active base. XML namespace bindings are
 normalized before RDFa expansion and qualified-attribute dispatch. Blank-node references require a document scope. An unresolved safe CURIE
 in `about` or `resource` contributes no resource.
 The [RDFa Core initial context](https://www.w3.org/2011/rdfa-context/rdfa-1.1)
@@ -56,8 +57,8 @@ placeholder blank nodes require a document scope.
 This subset rejects vocabulary entailment. Text-only XML literals use shared exclusive XML canonicalization and ignore the content attribute, as prescribed by RDFa Core. CDATA and XML references preserve their character content. Elements, comments, and processing instructions within an XML literal return a typed unsupported error. Element support needs namespace-preserving canonicalization that merges in-scope declarations onto each top-level child.
 HTML and XHTML host-language processing and RDFa 1.0 remain open.
 The [pinned XML+RDFa 1.1 qualification](tests/w3c/SOURCE.md) runs all 126
-applicable suite cases. The baseline records 122 matches, two unsupported
-inputs, and two parser failures, with no wrong ASK results. The tests exercise the RDFa Core literal and context rules
+applicable suite cases. The baseline records 125 matches and one unsupported
+input, with no parser failures or wrong ASK results. The tests exercise the RDFa Core literal and context rules
 through the public asynchronous reader.
 
 ## Standards and conformance targets
