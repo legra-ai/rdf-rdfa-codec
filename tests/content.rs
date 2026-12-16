@@ -74,7 +74,9 @@ async fn refuses_unsupported_graph_construction_and_bounds_input() {
     let xml = br#"<doc rel="license"/>"#;
     assert!(matches!(
         read_xml(xml.as_slice(), &config(4096, 16), sink).await,
-        Err(Error::Unsupported("relationship without resource"))
+        Err(Error::Unsupported(
+            "anonymous resource requires a document scope"
+        ))
     ));
     assert!(matches!(
         read_xml(xml.as_slice(), &config(4, 16), sink).await,
@@ -248,7 +250,7 @@ async fn named_relations_switch_descendant_subject_and_restore_the_parent_scope(
 }
 
 #[tokio::test]
-async fn incomplete_relations_are_refused_before_any_type_statements() {
+async fn unscoped_incomplete_relations_are_refused_before_any_type_statements() {
     let xml = br#"<doc about="urn:parent" typeof="foaf:Person" rel="foaf:knows"/>"#;
     let result = read_xml(xml.as_slice(), &config(4096, 16), async |_| {
         Err("unexpected triple")
@@ -256,7 +258,9 @@ async fn incomplete_relations_are_refused_before_any_type_statements() {
     .await;
     assert!(matches!(
         result,
-        Err(Error::Unsupported("relationship without resource"))
+        Err(Error::Unsupported(
+            "anonymous resource requires a document scope"
+        ))
     ));
 }
 
@@ -628,4 +632,56 @@ async fn anonymous_typed_nodes_are_fresh_and_follow_the_property_subject_rules()
     for index in [3, 6, 7, 9] {
         assert_eq!(triples[index].subject(), &parent);
     }
+}
+
+#[tokio::test]
+async fn incomplete_relationships_complete_for_each_branch_through_wrappers() {
+    let xml = br#"<doc about="urn:parent" prefix="ex: urn:outer:">
+        <link rel="ex:forward" rev="ex:reverse">
+            <wrapper prefix="ex: urn:inner:"><child about="urn:first">
+              <label property="ex:name">First</label>
+            </child></wrapper>
+            <child about="urn:second"/>
+            <empty><wrapper/></empty>
+        </link>
+        <label property="ex:name">Parent</label>
+    </doc>"#;
+    let config =
+        config(4096, 16).with_blank_node_scope(Iri::parse_owned("urn:scope".into()).unwrap());
+    let mut triples = Vec::new();
+    read_xml(xml.as_slice(), &config, async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 6);
+    let subject = |name: &str| Subject::Iri(Iri::parse_owned(name.to_owned()).unwrap());
+    let object = |name: &str| Term::Iri(Iri::parse_owned(name.to_owned()).unwrap());
+    for child in ["urn:first", "urn:second"] {
+        for (source, predicate, target) in [
+            ("urn:parent", "urn:outer:forward", child),
+            (child, "urn:outer:reverse", "urn:parent"),
+        ] {
+            assert!(
+                triples
+                    .iter()
+                    .any(|triple| triple.subject() == &subject(source)
+                        && triple.predicate().as_str() == predicate
+                        && triple.object() == &object(target))
+            );
+        }
+    }
+    assert!(
+        triples
+            .iter()
+            .any(|triple| triple.subject() == &subject("urn:first")
+                && triple.predicate().as_str() == "urn:inner:name")
+    );
+    assert!(
+        triples
+            .iter()
+            .any(|triple| triple.subject() == &subject("urn:parent")
+                && triple.predicate().as_str() == "urn:outer:name")
+    );
 }
