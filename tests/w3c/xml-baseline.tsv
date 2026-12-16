@@ -78,7 +78,7 @@
 0176	true	pass
 0180	false	syntax: invalid RDFa prefix name
 0181	true	pass
-0196	true	unsupported: XML literal
+0196	true	pass
 0202	true	pass
 0203	true	pass
 0206	true	pass
@@ -93,7 +93,7 @@
 0250	true	pass
 0258	false	pass
 0259	true	pass
-0261	true	unsupported: XML literal
+0261	true	pass
 0262	true	pass
 0263	true	pass
 0264	true	pass

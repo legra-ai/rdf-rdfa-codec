@@ -8,6 +8,7 @@ use quick_xml::events::attributes::Attribute;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{NamespaceResolver, ResolveResult};
 use quick_xml::{NsReader, XmlVersion};
+use rdf_reasoning::{RDF_XML_LITERAL_MAX_BYTES, Rdf11XmlCanonicalForm, RdfXmlCanonicalError};
 use rdf_structural_model::{BlankNodeId, LanguageTag, Literal, Subject, Term, Triple};
 use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
 
@@ -61,6 +62,8 @@ pub enum Error<E> {
     Syntax(&'static str),
     #[error("triple consumer rejected a statement")]
     Sink(E),
+    #[error("XML literal canonicalization failed: {0}")]
+    XmlLiteral(#[from] RdfXmlCanonicalError),
 }
 
 #[derive(Default)]
@@ -103,7 +106,7 @@ struct IncompleteRelationships {
 
 struct PendingLiteral {
     properties: String,
-    datatype: Option<String>,
+    datatype: Option<Iri<String>>,
     text_start: usize,
 }
 
@@ -127,6 +130,7 @@ where
     let mut buffer = Vec::new();
     let mut text = String::new();
     let mut pending_literals = 0_usize;
+    let mut xml_fragment = None;
     let mut root_seen = false;
     let mut declaration_seen = false;
     loop {
@@ -136,6 +140,9 @@ where
         }
         match event? {
             Event::Start(element) => {
+                if xml_fragment.is_some() {
+                    return Err(Error::Unsupported("XML literal descendant markup"));
+                }
                 if frames.is_empty() && root_seen {
                     return Err(Error::Syntax("multiple document elements"));
                 }
@@ -152,30 +159,46 @@ where
                     return Err(Error::Syntax("unbound element prefix"));
                 }
                 let attrs = attributes(resolver, &element)?;
-                let (mut frame, property_object) =
+                let (frame, property_object) =
                     frame_and_property_object(&frames, &attrs, config, reader.buffer_position())?;
                 root_seen = true;
-                let mut property = attrs.property;
-                let explicit_literal = if property_object.is_none() {
-                    match (property.take(), attrs.content) {
-                        (Some(properties), Some(content)) => {
-                            Some((properties, attrs.datatype, content))
-                        }
-                        (Some(properties), None) => {
-                            frame.pending = Some(PendingLiteral {
-                                properties,
-                                datatype: attrs.datatype,
-                                text_start: text.len(),
-                            });
-                            pending_literals += 1;
-                            None
-                        }
-                        (None, _) => None,
-                    }
-                } else {
-                    None
-                };
                 frames.push(frame);
+
+                let mut property = attrs.property;
+                let mut explicit_literal = None;
+                if property_object.is_none()
+                    && let Some(properties) = property.take()
+                {
+                    let datatype = attrs
+                        .datatype
+                        .as_deref()
+                        .filter(|value| !value.is_empty())
+                        .map(|value| term_or_iri(value, &frames))
+                        .transpose()?
+                        .flatten();
+                    let xml = datatype
+                        .as_ref()
+                        .is_some_and(|iri| iri.as_str() == XML_LITERAL);
+                    if xml {
+                        xml_fragment = Some(String::new());
+                    }
+                    match attrs.content {
+                        Some(content) if !xml => {
+                            explicit_literal = Some((properties, datatype, content));
+                        }
+                        _ => {
+                            frames.last_mut().expect("current element frame").pending =
+                                Some(PendingLiteral {
+                                    properties,
+                                    datatype,
+                                    text_start: text.len(),
+                                });
+                            if !xml {
+                                pending_literals += 1;
+                            }
+                        }
+                    }
+                }
                 if let Some(vocabulary) = frames
                     .last()
                     .and_then(|frame| frame.vocab.as_ref())
@@ -253,14 +276,7 @@ where
                     emit_property(&frames, &properties, resource_term(object), &mut sink).await?;
                 }
                 if let Some((properties, datatype, content)) = explicit_literal {
-                    emit_literals(
-                        &frames,
-                        &properties,
-                        datatype.as_deref(),
-                        content,
-                        &mut sink,
-                    )
-                    .await?;
+                    emit_literals(&frames, &properties, datatype, content, &mut sink).await?;
                 }
             }
             Event::End(_) => {
@@ -268,18 +284,26 @@ where
                     .last_mut()
                     .ok_or(Error::Syntax("unexpected closing element"))?;
                 if let Some(pending) = frame.pending.take() {
+                    let content = if let Some(fragment) = xml_fragment.take() {
+                        Rdf11XmlCanonicalForm::canonicalize(&fragment)?
+                            .as_str()
+                            .to_owned()
+                    } else {
+                        let content = text[pending.text_start..].to_owned();
+                        pending_literals -= 1;
+                        if pending_literals == 0 {
+                            text.clear();
+                        }
+                        content
+                    };
                     emit_literals(
                         &frames,
                         &pending.properties,
-                        pending.datatype.as_deref(),
-                        text[pending.text_start..].to_owned(),
+                        pending.datatype,
+                        content,
                         &mut sink,
                     )
                     .await?;
-                    pending_literals -= 1;
-                    if pending_literals == 0 {
-                        text.clear();
-                    }
                 }
                 frames.pop();
             }
@@ -287,6 +311,9 @@ where
                 check_xml(value.as_ref())?;
                 if frames.is_empty() && !value.as_ref().bytes().all(xml_space) {
                     return Err(Error::Syntax("text outside document element"));
+                }
+                if let Some(fragment) = &mut xml_fragment {
+                    append_xml_fragment(fragment, &[value.as_ref()])?;
                 }
                 if pending_literals > 0 {
                     text.push_str(&value.xml10_content());
@@ -296,6 +323,9 @@ where
                 check_xml(value.as_ref())?;
                 if frames.is_empty() {
                     return Err(Error::Syntax("CDATA outside document element"));
+                }
+                if let Some(fragment) = &mut xml_fragment {
+                    append_xml_fragment(fragment, &["<![CDATA[", value.as_ref(), "]]>"])?;
                 }
                 if pending_literals > 0 {
                     text.push_str(&value.xml10_content());
@@ -317,6 +347,9 @@ where
                         _ => return Err(Error::Unsupported("custom XML entity")),
                     },
                 };
+                if let Some(fragment) = &mut xml_fragment {
+                    append_xml_fragment(fragment, &["&", reference.as_ref(), ";"])?;
+                }
                 if pending_literals > 0 {
                     text.push(decoded);
                 }
@@ -333,6 +366,9 @@ where
                 }
                 declaration_seen = true;
             }
+            Event::Comment(_) | Event::PI(_) if xml_fragment.is_some() => {
+                return Err(Error::Unsupported("XML literal descendant markup"));
+            }
             Event::Comment(text) => check_xml(text.as_ref())?,
             Event::PI(text) => check_xml(text.as_ref())?,
             Event::DocType(_) => return Err(Error::Unsupported("DTD")),
@@ -342,6 +378,16 @@ where
         }
         buffer.clear();
     }
+}
+
+fn append_xml_fragment<E>(fragment: &mut String, pieces: &[&str]) -> Result<(), Error<E>> {
+    for piece in pieces {
+        if piece.len() > RDF_XML_LITERAL_MAX_BYTES - fragment.len() {
+            return Err(RdfXmlCanonicalError::InputTooLarge.into());
+        }
+        fragment.push_str(piece);
+    }
+    Ok(())
 }
 
 fn attributes<E>(
@@ -656,7 +702,7 @@ where
 async fn emit_literals<F, E>(
     frames: &[Frame],
     properties: &str,
-    datatype: Option<&str>,
+    datatype: Option<Iri<String>>,
     content: String,
     sink: &mut F,
 ) -> Result<(), Error<E>>
@@ -690,15 +736,10 @@ where
 
 fn literal<E>(
     content: String,
-    datatype: Option<&str>,
+    datatype: Option<Iri<String>>,
     frames: &[Frame],
 ) -> Result<Literal, Error<E>> {
-    if let Some(datatype) = datatype.filter(|value| !value.is_empty())
-        && let Some(iri) = term_or_iri(datatype, frames)?
-    {
-        if iri.as_str() == XML_LITERAL {
-            return Err(Error::Unsupported("XML literal"));
-        }
+    if let Some(iri) = datatype {
         return Literal::typed(content, iri).map_err(|_| Error::Syntax("invalid literal metadata"));
     }
     let language = frames
