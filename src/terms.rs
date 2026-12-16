@@ -1,9 +1,10 @@
 //! Term, CURIE, IRI and literal helpers shared by the processing steps.
 
+use iri_namespace::NameSyntax;
 use iri_rfc3987::{Iri, IriRef};
 use rdf_structural_model::{Literal, Subject, Term};
 
-use crate::curie::Curie;
+use crate::curie::CurieScope;
 use crate::frame::Frame;
 use crate::host::Host;
 use crate::{Error, initial_context};
@@ -59,19 +60,12 @@ pub(crate) fn term_or_iri(
         .rev()
         .find_map(|frame| frame.prefix_base.as_ref().or(frame.base.as_ref()))
         .expect("the root frame has a base");
-    if let Some(curie) = Curie::parse(token)
-        && let Some(iri) = curie.expand(frames.iter().rev(), base)?
+    if let Some(iri) =
+        CurieScope::innermost(frames.iter().rev()).expand(token, NameSyntax::Rdfa, base)?
     {
         return Ok(Some(iri));
     }
     parse_iri(token.to_owned()).map(Some)
-}
-
-pub(crate) fn expanded_iri(value: String, base: &Iri<String>) -> Result<Iri<String>, Error> {
-    match Iri::parse_owned(value) {
-        Ok(iri) => Ok(iri),
-        Err((_, reference)) => resolve(&reference, base),
-    }
 }
 
 pub(crate) fn parse_iri(value: String) -> Result<Iri<String>, Error> {

@@ -1,50 +1,87 @@
-//! RDFa CURIE expansion through the in-scope prefix mappings.
+//! RDFa CURIE and safe-CURIE expansion through a scoped [`PrefixMap`].
 
-use iri_rfc3987::Iri;
+use std::borrow::Cow;
+
+use iri_namespace::{
+    ExpansionError, LocalNameError, NameSyntax, PrefixLabel, PrefixMap, RedeclarationPolicy,
+};
+use iri_rfc3987::{Iri, IriRef};
 
 use crate::Error;
 use crate::frame::Frame;
-use crate::terms::expanded_iri;
 
-/// A CURIE `prefix:reference` whose prefix is not the blank-node prefix.
-pub(crate) struct Curie<'a> {
-    /// RDFa prefixes match case-insensitively, so the prefix is lower-cased.
-    prefix: String,
-    reference: &'a str,
-}
+/// The prefix mappings in scope at an element: the inherited mappings
+/// plus the element's own declarations, a later declaration winning.
+#[derive(Clone, Debug)]
+pub(crate) struct CurieScope(PrefixMap);
 
-impl<'a> Curie<'a> {
-    /// Split `text` (without safe-CURIE brackets) into a CURIE. `None` when
-    /// it has no colon or its reference is a network-path reference, so the
-    /// token is an IRI rather than a CURIE. A reference may itself contain a
-    /// colon (`ex:column:test`, RDFa test 0293).
-    pub(crate) fn parse(text: &'a str) -> Option<Self> {
-        let (prefix, reference) = text.split_once(':')?;
-        (!reference.starts_with("//")).then(|| Self {
-            prefix: prefix.to_lowercase(),
-            reference,
-        })
+impl CurieScope {
+    /// The document scope: the RDFa initial context and its base.
+    pub(crate) fn document(
+        prefixes: impl IntoIterator<Item = (&'static str, &'static str)>,
+        base: Iri<String>,
+    ) -> Self {
+        let mut map = PrefixMap::new(RedeclarationPolicy::Replace);
+        for (label, namespace) in prefixes {
+            let label =
+                PrefixLabel::try_new(label.to_owned()).expect("initial context labels are NCNames");
+            let namespace = Iri::parse_owned(namespace.to_owned())
+                .expect("initial context namespaces are IRIs");
+            map.declare(label, namespace)
+                .expect("the Replace policy accepts every declaration");
+        }
+        map.set_base(Some(base));
+        Self(map)
     }
 
-    /// Expand against the frames, innermost first, ending with the
-    /// document frame that carries the initial context. A scoped binding
-    /// may be a relative IRI reference, resolved against `base` after
-    /// concatenation. `Ok(None)` when no scope binds the prefix.
-    pub(crate) fn expand<'f>(
+    /// The innermost scope among `frames`, ordered innermost first.
+    pub(crate) fn innermost<'f>(mut frames: impl Iterator<Item = &'f Frame>) -> &'f Self {
+        frames
+            .find_map(|frame| frame.curie_scope.as_ref())
+            .expect("the document frame holds the initial context")
+    }
+
+    /// This scope extended with an element's declarations. Labels are
+    /// lower-cased NCNames other than `_`; namespaces may be relative.
+    pub(crate) fn declare(
         &self,
-        mut frames: impl Iterator<Item = &'f Frame>,
+        declarations: impl IntoIterator<Item = (PrefixLabel<String>, IriRef<String>)>,
+    ) -> Self {
+        // bounded: one entry per prefix label declared in the document.
+        let mut map = self.0.clone();
+        for (label, namespace) in declarations {
+            map.declare(label, namespace)
+                .expect("the Replace policy accepts every declaration");
+        }
+        Self(map)
+    }
+
+    /// Expand `text` as a CURIE (`NameSyntax::Rdfa`) or a bracketed safe
+    /// CURIE (`NameSyntax::RdfaSafeCurie`), joining relative bindings and
+    /// resolving against `base`. `Ok(None)` when `text` is not a CURIE:
+    /// no colon, an unbound prefix, or a `//` reference.
+    pub(crate) fn expand(
+        &self,
+        text: &str,
+        syntax: NameSyntax,
         base: &Iri<String>,
     ) -> Result<Option<Iri<String>>, Error> {
-        let namespace = frames.find_map(|frame| {
-            frame.prefix_binding(&self.prefix).or_else(|| {
-                frame
-                    .initial_context
-                    .as_ref()
-                    .and_then(|context| context.namespace(&self.prefix))
-            })
-        });
-        namespace
-            .map(|namespace| expanded_iri(format!("{namespace}{}", self.reference), base))
-            .transpose()
+        let map = if self.0.base() == Some(base) {
+            Cow::Borrowed(&self.0)
+        } else {
+            // bounded: one entry per prefix label declared in the document.
+            let mut map = self.0.clone();
+            map.set_base(Some(base.clone()));
+            Cow::Owned(map)
+        };
+        match map.expand_prefixed_name(text, syntax) {
+            Ok(iri) => Ok(Some(iri)),
+            Err(
+                ExpansionError::MissingColon
+                | ExpansionError::UnknownPrefix { .. }
+                | ExpansionError::InvalidLocalName(LocalNameError::AmbiguousWithIri { .. }),
+            ) => Ok(None),
+            Err(_) => Err(Error::Syntax("invalid CURIE")),
+        }
     }
 }
