@@ -87,6 +87,7 @@ struct Frame {
     vocab: Option<Option<Iri<String>>>,
     base: Option<Iri<String>>,
     subject: Option<Subject>,
+    explicit_subject: bool,
     resource: Option<Subject>,
     language: Option<Option<LanguageTag>>,
     prefixes: Vec<(String, String)>,
@@ -195,7 +196,7 @@ where
                 }
                 if let Some(types) = attrs.types {
                     let frame = frames.last().expect("current element frame");
-                    let subject = if attrs.about.is_none() && frame.resource.is_some() {
+                    let subject = if !frame.explicit_subject && frame.resource.is_some() {
                         frame.resource.as_ref()
                     } else {
                         frame.subject.as_ref()
@@ -472,32 +473,33 @@ fn frame_and_property_object<E>(
             }
         }
     }
-    frame.subject = match attrs.about.as_deref() {
-        Some(value) => Some(resource(value, active_base, &frame, parents, config)?),
-        None if parents.is_empty() => Some(Subject::Iri(resolve("", active_base)?)),
-        None => None,
-    };
-    let endpoint = attrs
-        .resource
-        .as_deref()
-        .map(|value| (value, true))
-        .or_else(|| attrs.href.as_deref().map(|value| (value, false)))
-        .or_else(|| attrs.src.as_deref().map(|value| (value, false)));
-    let resolve_endpoint = |(value, is_resource)| {
-        if is_resource {
-            resource(value, active_base, &frame, parents, config)
-        } else {
-            resolve(value, active_base).map(Subject::Iri)
-        }
-    };
-    let mut property_object = None;
+    if let Some(value) = attrs.about.as_deref() {
+        frame.subject = resource(value, active_base, &frame, parents, config)?;
+    }
+    frame.explicit_subject = frame.subject.is_some();
+    if !frame.explicit_subject && parents.is_empty() {
+        frame.subject = Some(Subject::Iri(resolve("", active_base)?));
+    }
+    let related = attrs.rel.is_some() || attrs.rev.is_some();
     let iri_property =
         attrs.property.is_some() && attrs.content.is_none() && attrs.datatype.is_none();
-    let typed_without_about = attrs.types.is_some() && attrs.about.is_none();
+    let mut endpoint = None;
+    if related || iri_property || !frame.explicit_subject {
+        if let Some(value) = attrs.resource.as_deref() {
+            endpoint = resource(value, active_base, &frame, parents, config)?;
+        }
+        if endpoint.is_none()
+            && let Some(value) = attrs.href.as_deref().or(attrs.src.as_deref())
+        {
+            endpoint = Some(Subject::Iri(resolve(value, active_base)?));
+        }
+    }
+    let mut property_object = None;
+    let typed_without_about = attrs.types.is_some() && !frame.explicit_subject;
     let anonymous = || anonymous_resource(config, element_end);
-    if attrs.rel.is_some() || attrs.rev.is_some() {
+    if related {
         let object = match endpoint {
-            Some(endpoint) => resolve_endpoint(endpoint)?,
+            Some(endpoint) => endpoint,
             None if typed_without_about => anonymous()?,
             None => {
                 frame.incomplete = Some(IncompleteRelationships {
@@ -507,19 +509,18 @@ fn frame_and_property_object<E>(
                 anonymous()?
             }
         };
-        if typed_without_about && iri_property {
+        if typed_without_about && iri_property && attrs.about.is_none() {
             property_object = Some(object.clone());
         }
         frame.resource = Some(object);
     } else if let Some(endpoint) = endpoint {
         if iri_property {
-            let object = resolve_endpoint(endpoint)?;
             if typed_without_about && !parents.is_empty() {
-                frame.resource = Some(object.clone());
+                frame.resource = Some(endpoint.clone());
             }
-            property_object = Some(object);
-        } else if attrs.about.is_none() {
-            frame.subject = Some(resolve_endpoint(endpoint)?);
+            property_object = Some(endpoint);
+        } else {
+            frame.subject = Some(endpoint);
         }
     } else if typed_without_about {
         if iri_property {
@@ -531,7 +532,9 @@ fn frame_and_property_object<E>(
                     blank
                 }
             };
-            property_object = Some(object);
+            if attrs.about.is_none() {
+                property_object = Some(object);
+            }
         } else if frame.subject.is_none() {
             frame.subject = Some(anonymous()?);
         }
@@ -559,7 +562,7 @@ fn resource<E>(
     frame: &Frame,
     parents: &[Frame],
     config: &Config,
-) -> Result<Subject, Error<E>> {
+) -> Result<Option<Subject>, Error<E>> {
     let identifier = value.trim_matches(|c: char| c.is_ascii() && xml_space(c as u8));
     let bracketed = identifier.starts_with('[');
     let curie = if bracketed {
@@ -571,6 +574,9 @@ fn resource<E>(
     };
     if let Some(label) = curie.strip_prefix("_:") {
         if label.starts_with("//") || IriRef::parse(label).is_err() {
+            if bracketed {
+                return Ok(None);
+            }
             return Err(Error::Syntax("invalid blank-node CURIE reference"));
         }
         let scope = config.blank_node_scope.as_ref().ok_or(Error::Unsupported(
@@ -584,17 +590,15 @@ fn resource<E>(
             label
         };
         return BlankNodeId::try_new(scope.clone(), label.to_owned())
-            .map(Subject::BlankNode)
+            .map(|blank| Some(Subject::BlankNode(blank)))
             .map_err(|_| Error::Syntax("invalid blank-node CURIE reference"));
     }
-    let iri = match expanded(curie, std::iter::once(frame).chain(parents.iter().rev())) {
-        Some(value) => parse_iri(value)?,
-        None if bracketed => {
-            return Err(Error::Unsupported("safe CURIE without a named expansion"));
-        }
-        None => resolve(identifier, base)?,
-    };
-    Ok(Subject::Iri(iri))
+    match expanded(curie, std::iter::once(frame).chain(parents.iter().rev())) {
+        Some(value) if bracketed => Ok(Iri::parse_owned(value).ok().map(Subject::Iri)),
+        Some(value) => parse_iri(value).map(|iri| Some(Subject::Iri(iri))),
+        None if bracketed => Ok(None),
+        None => resolve(identifier, base).map(|iri| Some(Subject::Iri(iri))),
+    }
 }
 
 fn resource_term(resource: Subject) -> Term {

@@ -68,8 +68,8 @@
 0118	true	pass
 0119	true	pass
 0120	true	pass
-0121	true	unsupported: safe CURIE without a named expansion
-0122	false	unsupported: safe CURIE without a named expansion
+0121	true	pass
+0122	false	pass
 0126	true	pass
 0140	false	unsupported: blank-node or safe-CURIE predicate or datatype
 0147	true	pass
@@ -108,12 +108,12 @@
 0291	true	pass
 0292	true	pass
 0293	true	pass
-0295	true	unsupported: safe CURIE without a named expansion
+0295	true	unsupported: blank-node or safe-CURIE predicate or datatype
 0296	true	pass
-0297	true	unsupported: safe CURIE without a named expansion
-0298	true	unsupported: safe CURIE without a named expansion
-0299	true	unsupported: safe CURIE without a named expansion
-0300	true	unsupported: safe CURIE without a named expansion
+0297	true	pass
+0298	true	pass
+0299	true	pass
+0300	true	pass
 0301	true	pass
 0302	true	pass
 0311	false	pass
