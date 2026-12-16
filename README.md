@@ -13,11 +13,11 @@ It emits `rdf:type` statements from `typeof` on elements with an explicit
 named `about` subject. It emits forward and reverse relationships from
 `rel` and `rev` when `about` and `resource` name both endpoints. Descendant
 elements inherit the relationship object until they establish a subject.
-With an explicit named `about`, a `property` can also use `resource` as
-its IRI value. Explicit relationships and IRI-valued properties select
+A `property` can use `resource` as its IRI value with an explicit named
+`about` or an inherited named subject. Explicit relationships and IRI-valued properties select
 endpoints in the order `resource`, `href`, then `src`. The latter two
 resolve as IRI references against the XML base. `content` and `datatype` retain literal precedence.
-Descendant properties of this form keep the explicit subject.
+Descendant properties of this form keep the subject.
 The [RDFa Core initial context](https://www.w3.org/2011/rdfa-context/rdfa-1.1)
 is embedded. A scoped `vocab` expands unprefixed terms and emits a
 `rdfa:usesVocabulary` statement about the active XML base. An empty
