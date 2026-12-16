@@ -444,11 +444,7 @@ fn frame_and_property_object<E>(
     };
     let mut property_object = None;
     if attrs.rel.is_some() || attrs.rev.is_some() {
-        let endpoint = endpoint
-            .filter(|_| attrs.about.is_some())
-            .ok_or(Error::Unsupported(
-                "relationship without about and resource",
-            ))?;
+        let endpoint = endpoint.ok_or(Error::Unsupported("relationship without resource"))?;
         frame.resource = Some(resolve_endpoint(endpoint)?);
     } else if let Some(endpoint) = endpoint {
         let iri_valued = attrs.content.is_none() && attrs.datatype.is_none();

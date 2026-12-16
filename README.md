@@ -11,7 +11,8 @@ in document order. It resolves IRI subjects and inherits `xml:base`,
 explicitly typed literals and emits a statement for each predicate token.
 It emits `rdf:type` statements from `typeof` on elements with an explicit
 named `about` subject. It emits forward and reverse relationships from
-`rel` and `rev` when `about` and `resource` name both endpoints. Descendant
+`rel` and `rev` when the object resource has an IRI and the subject is
+explicit or inherited. Descendant
 elements inherit the relationship object until they establish a subject.
 A `property` can use `resource` as its IRI value with an explicit named
 `about` or an inherited named subject. Explicit relationships and IRI-valued properties select
