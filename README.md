@@ -51,8 +51,10 @@ child branch, including through elements without RDFa statements. Their
 placeholder blank nodes require a document scope.
 
 This subset rejects vocabulary entailment and XML literals.
-HTML and XHTML host-language processing, RDFa 1.0, and official suite qualification
-remain open. The tests exercise the RDFa Core literal and context rules
+HTML and XHTML host-language processing and RDFa 1.0 remain open.
+The [pinned XML+RDFa 1.1 qualification](tests/w3c/SOURCE.md) runs all 126
+applicable suite cases. The baseline records 105 matches, 20 unsupported
+inputs, and one parser failure. The tests exercise the RDFa Core literal and context rules
 through the public asynchronous reader.
 
 ## Standards and conformance targets
