@@ -27,8 +27,10 @@ pub(crate) struct Processor {
     pub(crate) host: Host,
     pub(crate) frames: Vec<Frame>,
     pub(crate) lists: Lists,
+    // bounded: text of open literal properties, capped by the byte limit.
     pub(crate) text: String,
     pub(crate) pending_literals: usize,
+    // bounded: markup of open XML literals, capped by RDF_XML_LITERAL_MAX_BYTES.
     pub(crate) xml_fragment: String,
     pub(crate) open_xml_literals: usize,
 }
