@@ -58,8 +58,8 @@ impl TokenSink for EventSink {
                     return self.suspend();
                 }
             },
-            Token::CharacterTokens(text) => elements.characters(text, &mut queue),
-            Token::CommentToken(text) => queue.push_back(HtmlEvent::Comment(text)),
+            Token::CharacterTokens(text) => elements.characters(text.to_string(), &mut queue),
+            Token::CommentToken(text) => queue.push_back(HtmlEvent::Comment(text.to_string())),
             Token::DoctypeToken(_)
             | Token::NullCharacterToken
             | Token::EOFToken

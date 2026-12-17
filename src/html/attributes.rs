@@ -23,7 +23,7 @@ impl Attributes {
                 .push((String::new(), tag.namespace.iri().to_owned()));
         }
         for attribute in &tag.attributes {
-            let name: &str = &attribute.name.local;
+            let name: &str = &attribute.name;
             let value: &str = &attribute.value;
             match name.split_once(':') {
                 None if name == "xmlns" => {}

@@ -3,10 +3,9 @@
 use std::collections::VecDeque;
 
 use html5ever::LocalName;
-use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::Tag;
 
-use super::event::{HtmlEvent, StartTag};
+use super::event::{HtmlAttribute, HtmlEvent, StartTag};
 use super::names::{ContentModel, ElementNamespace, HtmlName, Scope};
 
 /// One open element.
@@ -126,7 +125,7 @@ impl OpenElements {
     }
 
     /// Character data, which implies the document element and body.
-    pub(crate) fn characters(&mut self, text: StrTendril, out: &mut VecDeque<HtmlEvent>) {
+    pub(crate) fn characters(&mut self, text: String, out: &mut VecDeque<HtmlEvent>) {
         let whitespace = text
             .chars()
             .all(|c| matches!(c, ' ' | '\t' | '\n' | '\x0c' | '\r'));
@@ -288,7 +287,14 @@ impl OpenElements {
             name: tag.name,
             namespace,
             parent_namespace,
-            attributes: tag.attrs,
+            attributes: tag
+                .attrs
+                .into_iter()
+                .map(|attribute| HtmlAttribute {
+                    name: attribute.name.local.to_string(),
+                    value: attribute.value.to_string(),
+                })
+                .collect(),
         }));
     }
 
