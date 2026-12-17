@@ -91,7 +91,17 @@ impl Corpus {
     }
 
     fn record(text: &mut String, host: Host, index: usize) {
-        let [product, name, sku, description, maker, offers, offer, price, currency] = [
+        let [
+            product,
+            name,
+            sku,
+            description,
+            maker,
+            offers,
+            offer,
+            price,
+            currency,
+        ] = [
             "product", "name", "sku", "text", "maker", "offers", "offer", "price", "currency",
         ]
         .map(|role| host.element(role));
