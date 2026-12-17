@@ -30,7 +30,7 @@ rudof_rdfa = "0.3.49"
 oxigraph = { version = "0.5", default-features = false }
 regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
-tokio = { version = "1", features = ["macros", "rt"] }
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }
 
 [[bench]]
 name = "rdfa_comparison"

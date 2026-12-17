@@ -249,3 +249,33 @@ async fn a_failed_reader_yields_no_further_statements() {
     assert!(reader.next().await.is_err());
     assert!(reader.next().await.unwrap().is_none());
 }
+
+fn assert_send<T: Send>(_: &T) {}
+
+#[test]
+fn the_reader_and_its_futures_are_send() {
+    let options = config(1 << 20);
+    let mut reader = HtmlReader::new(
+        &b"<p about=\"urn:s\" property=\"dc:title\">T</p>"[..],
+        &options,
+    );
+    assert_send(&reader);
+    assert_send(&reader.next());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_reader_runs_on_a_spawned_task() {
+    let options = config(1 << 20);
+    let task = tokio::spawn(async move {
+        let mut reader = HtmlReader::new(
+            &b"<p about=\"urn:s\" property=\"dc:title\">T</p>"[..],
+            &options,
+        );
+        let mut count = 0;
+        while reader.next().await.unwrap().is_some() {
+            count += 1;
+        }
+        count
+    });
+    assert_eq!(task.await.unwrap(), 1);
+}

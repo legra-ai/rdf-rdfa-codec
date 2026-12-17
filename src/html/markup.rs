@@ -19,7 +19,7 @@ impl XmlMarkup {
             markup.attribute("xmlns", tag.namespace.iri())?;
         }
         for attribute in &tag.attributes {
-            let name: &str = &attribute.name.local;
+            let name: &str = &attribute.name;
             let value: &str = &attribute.value;
             let xml_name = match name.split_once(':') {
                 None if name == "xmlns" => continue,
