@@ -22,7 +22,7 @@ mod terms;
 mod xhtml_reader;
 mod xml_reader;
 
-pub use config::{ByteLimit, Config, NodeLimit};
+pub use config::{ByteLimit, Config};
 pub use error::Error;
 pub use html::HtmlReader;
 pub use xhtml_reader::{Xhtml1Reader, XhtmlReader};

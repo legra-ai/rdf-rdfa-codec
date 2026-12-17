@@ -18,33 +18,12 @@ impl ByteLimit {
     }
 }
 
-/// The largest number of tree nodes an HTML document may settle into.
-///
-/// Elements, text runs, comments and processing instructions each count as
-/// one node. Implied elements and adoption-agency clones count too.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NodeLimit(NonZeroUsize);
-
-impl NodeLimit {
-    /// The default bound of 65,536 nodes per document.
-    pub const DEFAULT: Self = Self(NonZeroUsize::new(65_536).unwrap());
-
-    pub const fn new(nodes: NonZeroUsize) -> Self {
-        Self(nodes)
-    }
-
-    pub const fn get(self) -> usize {
-        self.0.get()
-    }
-}
-
 /// Base IRI and resource bounds for one document.
 #[derive(Clone, Debug)]
 pub struct Config {
     pub(crate) base: Iri<String>,
     pub(crate) max_bytes: ByteLimit,
     pub(crate) max_depth: NonZeroUsize,
-    pub(crate) max_nodes: NodeLimit,
     pub(crate) max_list_entries: NonZeroUsize,
     pub(crate) blank_node_scope: Option<Iri<String>>,
     /// The document location, when a `<base>` element replaced it.
@@ -57,7 +36,6 @@ impl Config {
             base,
             max_bytes,
             max_depth,
-            max_nodes: NodeLimit::DEFAULT,
             max_list_entries: NonZeroUsize::new(1024).unwrap(),
             blank_node_scope: None,
             location: None,
@@ -68,13 +46,6 @@ impl Config {
     #[must_use]
     pub fn with_list_limit(mut self, entries: NonZeroUsize) -> Self {
         self.max_list_entries = entries;
-        self
-    }
-
-    /// Bound the settled tree of an HTML document.
-    #[must_use]
-    pub fn with_node_limit(mut self, nodes: NodeLimit) -> Self {
-        self.max_nodes = nodes;
         self
     }
 

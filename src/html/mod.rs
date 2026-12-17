@@ -1,7 +1,13 @@
-//! HTML+RDFa over a settled HTML5 tree.
+//! HTML+RDFa read from an incremental tokenizer and a lightweight element stack.
 
-mod parse;
-mod projection;
-mod tree;
+mod attributes;
+mod elements;
+mod event;
+mod events;
+mod markup;
+mod names;
+mod reader;
+mod sink;
+mod tokens;
 
-pub use parse::HtmlReader;
+pub use reader::HtmlReader;

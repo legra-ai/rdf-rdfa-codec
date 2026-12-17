@@ -13,9 +13,9 @@ use crate::Error;
 use crate::host::Host;
 use crate::terms::{check_xml, tokens};
 
-const XML: &str = "http://www.w3.org/XML/1998/namespace";
-const XMLNS: &str = "http://www.w3.org/2000/xmlns/";
-const XHTML: &str = "http://www.w3.org/1999/xhtml";
+pub(crate) const XML: &str = "http://www.w3.org/XML/1998/namespace";
+pub(crate) const XMLNS: &str = "http://www.w3.org/2000/xmlns/";
+pub(crate) const XHTML: &str = "http://www.w3.org/1999/xhtml";
 
 /// The host-language role of an element name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -28,7 +28,7 @@ pub(crate) enum ElementRole {
 }
 
 impl ElementRole {
-    fn of(host: Host, namespace: Option<&str>, local: &str) -> Self {
+    pub(crate) fn of(host: Host, namespace: Option<&str>, local: &str) -> Self {
         if !host.is_html_family() || namespace.is_some_and(|namespace| namespace != XHTML) {
             return Self::Other;
         }
@@ -97,26 +97,11 @@ impl Attributes {
         let value = attribute.normalized_value(XmlVersion::Explicit1_0)?;
         check_xml(&value)?;
         if let Some(binding) = attribute.key.as_namespace_binding() {
-            let xml_prefix = matches!(binding, PrefixDeclaration::Named("xml"));
-            if value == XMLNS || (value == XML) != xml_prefix {
-                return Err(Error::Syntax("invalid reserved XML namespace binding"));
-            }
-            let xml_name = match binding {
-                PrefixDeclaration::Default => "",
-                PrefixDeclaration::Named(prefix) => prefix,
+            let prefix = match binding {
+                PrefixDeclaration::Default => None,
+                PrefixDeclaration::Named(prefix) => Some(prefix),
             };
-            self.xml_namespaces
-                .push((xml_name.to_owned(), value.to_string()));
-            if let PrefixDeclaration::Named(prefix) = binding
-                && prefix != "_"
-            {
-                let namespace = IriRef::parse_owned(value.into_owned())
-                    .map_err(|_| Error::Syntax("invalid namespace IRI"))?;
-                let label = PrefixLabel::try_new(prefix.to_lowercase())
-                    .map_err(|_| Error::Syntax("invalid namespace prefix"))?;
-                self.namespaces.push((label, namespace));
-            }
-            return Ok(());
+            return self.bind(prefix, value.into_owned());
         }
         let (namespace, local) = resolver.resolve_attribute(attribute.key);
         let namespace = match namespace {
@@ -132,30 +117,7 @@ impl Attributes {
                 _ => return Ok(()),
             },
             Some(namespace) if namespace != XHTML => return Ok(()),
-            _ => match local.as_ref() {
-                "about" => &mut self.about,
-                "prefix" => &mut self.prefix,
-                "property" => &mut self.property,
-                "content" => &mut self.content,
-                "datatype" => &mut self.datatype,
-                "rel" => &mut self.rel,
-                "rev" => &mut self.rev,
-                "typeof" => &mut self.types,
-                "vocab" => &mut self.vocab,
-                "inlist" => {
-                    if self.inlist {
-                        return Err(Error::Syntax("duplicate RDFa attribute"));
-                    }
-                    self.inlist = true;
-                    return Ok(());
-                }
-                "resource" => &mut self.resource,
-                "href" => &mut self.href,
-                "src" => &mut self.src,
-                "lang" if host.honours_lang() => &mut self.html_language,
-                "datetime" if host.types_time() => &mut self.datetime,
-                _ => return Ok(()),
-            },
+            _ => return self.assign(host, local.as_ref(), value.into_owned()),
         };
         if destination.replace(value.into_owned()).is_some() {
             return Err(Error::Syntax("duplicate RDFa attribute"));
@@ -163,8 +125,60 @@ impl Attributes {
         Ok(())
     }
 
+    /// Record an XML namespace binding; a named one is also an RDFa prefix.
+    pub(crate) fn bind(&mut self, prefix: Option<&str>, value: String) -> Result<(), Error> {
+        let xml_prefix = prefix == Some("xml");
+        if value == XMLNS || (value == XML) != xml_prefix {
+            return Err(Error::Syntax("invalid reserved XML namespace binding"));
+        }
+        self.xml_namespaces
+            .push((prefix.unwrap_or_default().to_owned(), value.clone()));
+        if let Some(prefix) = prefix
+            && prefix != "_"
+        {
+            let namespace =
+                IriRef::parse_owned(value).map_err(|_| Error::Syntax("invalid namespace IRI"))?;
+            let label = PrefixLabel::try_new(prefix.to_lowercase())
+                .map_err(|_| Error::Syntax("invalid namespace prefix"))?;
+            self.namespaces.push((label, namespace));
+        }
+        Ok(())
+    }
+
+    /// Record an attribute that has no namespace, by its local name.
+    pub(crate) fn assign(&mut self, host: Host, local: &str, value: String) -> Result<(), Error> {
+        let destination = match local {
+            "about" => &mut self.about,
+            "prefix" => &mut self.prefix,
+            "property" => &mut self.property,
+            "content" => &mut self.content,
+            "datatype" => &mut self.datatype,
+            "rel" => &mut self.rel,
+            "rev" => &mut self.rev,
+            "typeof" => &mut self.types,
+            "vocab" => &mut self.vocab,
+            "inlist" => {
+                if self.inlist {
+                    return Err(Error::Syntax("duplicate RDFa attribute"));
+                }
+                self.inlist = true;
+                return Ok(());
+            }
+            "resource" => &mut self.resource,
+            "href" => &mut self.href,
+            "src" => &mut self.src,
+            "lang" if host.honours_lang() => &mut self.html_language,
+            "datetime" if host.types_time() => &mut self.datetime,
+            _ => return Ok(()),
+        };
+        if destination.replace(value).is_some() {
+            return Err(Error::Syntax("duplicate RDFa attribute"));
+        }
+        Ok(())
+    }
+
     /// Apply the HTML+RDFa and XHTML+RDFa extensions to RDFa Core.
-    fn apply_host_rules(&mut self, host: Host) {
+    pub(crate) fn apply_host_rules(&mut self, host: Host) {
         if self.language.is_none() {
             self.language = self.html_language.take();
         }

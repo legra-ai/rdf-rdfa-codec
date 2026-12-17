@@ -21,7 +21,7 @@ enum Phase<R> {
     /// The head has not been read yet.
     Head { source: R, config: Box<Config> },
     /// Statements are being pulled.
-    Body(Box<Extraction<Resumed<R>>>),
+    Body(Box<Extraction<XmlEvents<Resumed<R>>>>),
     /// The document failed before extraction began.
     Failed,
 }
@@ -58,7 +58,11 @@ impl<R: AsyncRead + Unpin> XhtmlDocument<R> {
     }
 
     /// Read the head ahead, then resume the same source from its start.
-    async fn begin(&self, source: R, config: &Config) -> Result<Extraction<Resumed<R>>, Error> {
+    async fn begin(
+        &self,
+        source: R,
+        config: &Config,
+    ) -> Result<Extraction<XmlEvents<Resumed<R>>>, Error> {
         let limit = config.max_bytes.get() as u64;
         let head = Head::read(source.take(limit.saturating_add(1))).await;
         let based_config = based(config, head.base.as_deref(), config.max_bytes)?;

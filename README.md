@@ -116,20 +116,44 @@ processing with these host-language rules:
   initial context.
 - The XHTML readers accept a DOCTYPE without an internal subset.
 
-HTML parsing can move nodes across subject scopes through foster
-parenting, implied elements and the adoption agency algorithm. A single
-event pass cannot see those moves, so `HtmlReader` first builds the
-complete tree with the [html5ever](https://crates.io/crates/html5ever)
-HTML5 tree builder, fed from the source in 8 KiB slices. RDFa processing then reads a namespace-well-formed XML
-view of that tree, serialized one node at a time. Attributes without an
-XML form are left out of that view, and so are XLink attributes. Element
-names or characters without an XML form make the document unsupported.
+`HtmlReader` scans static HTML for embedded RDFa; it does not rebuild the
+DOM a browser would build. The [html5ever](https://crates.io/crates/html5ever)
+tokenizer, without its tree builder, reads the source incrementally and
+decodes character references. A lightweight element stack applies these
+HTML rules:
 
-Memory is bounded per document. The `ByteLimit` caps the input that is
-read. `Config::with_node_limit` takes a `NodeLimit` that caps the settled
-tree, counting elements, text runs and comments, including implied
-elements and clones. The default is 65,536 nodes. The tree builder
-receives input in 8 KiB slices and stops when the tree passes the limit.
+- Void elements such as `br`, `img`, `link` and `meta` close at once.
+- Start tags imply the end of an open `p`, `li`, `dd`, `dt`, `option`,
+  `optgroup`, heading, `a`, `button`, `td`, `th`, `tr`, `tbody`, `thead`
+  and `tfoot` as in the HTML parsing algorithm.
+- `script`, `style`, `xmp`, `iframe`, `noembed` and `noframes` hold raw
+  text, `title` and `textarea` hold escapable raw text, and `plaintext`
+  holds the rest of the document.
+- `svg` and `math` start foreign content, where self-closing tags close
+  and HTML elements such as `p` or `div` leave it again.
+- A missing `html` element is implied. Text or a non-head element begins
+  the body.
+- An end tag closes the nearest open element of its name that its scope
+  reaches, together with every element opened inside it; otherwise it is
+  ignored. `</html>`, `</body>` and `</br>` are ignored.
+
+Elements are never moved. Misnested formatting elements close locally,
+without the adoption agency algorithm, and content misplaced in a table
+stays where it appears, without foster parenting. An `<html>` start tag
+after the document element, a `<head>` after the head or body, and a
+`<body>` after the body has begun are ignored together with their
+attributes. `<base>` is honoured only before the body begins: the events
+before the body are held until a `<base>` with `href` or the body settles
+the base IRI. Statements are emitted as soon as an element's context is
+known, as in the XML readers. Attribute and element names without an XML
+form are left out of XML literals, and so are XLink attributes; characters
+without an XML form inside an XML literal make the document unsupported.
+
+Memory is bounded per document by the element depth limit and the literal
+and pattern budgets, not by the document size; beyond those, only the
+events before the body are held until the base IRI is settled. The source is read in
+8 KiB slices only while the caller awaits `next`, and the tokenizer is
+suspended after every tag. The `ByteLimit` caps the input that is read.
 The XHTML readers read the document head ahead, up to the first `<base>`,
 the end of `head` or the first other child of the root, so that `<base>`
 applies to the whole document; a `<base>` outside the head is not honoured.
