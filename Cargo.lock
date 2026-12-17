@@ -998,7 +998,7 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "rdf-rdfa-codec"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "criterion",
  "html5ever",
