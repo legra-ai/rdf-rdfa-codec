@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use iri_rfc3987::Iri;
 use oxixml_rdfa::{HostLanguage, RdfaParser};
-use rdf_rdfa_codec::{ByteLimit, Config, HtmlReader, NodeLimit, XmlReader};
+use rdf_rdfa_codec::{ByteLimit, Config, HtmlReader, XmlReader};
 use tokio::runtime::{Builder, Runtime};
 
 const BASE: &str = "https://example.org/catalogue";
@@ -157,7 +157,6 @@ fn config(input: &[u8]) -> Config {
         ByteLimit::new(NonZeroUsize::new(input.len()).unwrap()),
         NonZeroUsize::new(64).unwrap(),
     )
-    .with_node_limit(NodeLimit::new(NonZeroUsize::new(input.len()).unwrap()))
     .with_blank_node_scope(base)
 }
 

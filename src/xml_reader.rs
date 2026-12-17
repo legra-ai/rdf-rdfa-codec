@@ -5,7 +5,7 @@ use quick_xml::events::Event;
 use rdf_structural_model::Triple;
 use tokio::io::{AsyncRead, AsyncReadExt, BufReader, Take};
 
-use crate::extraction::Extraction;
+use crate::extraction::{Events, Extraction};
 use crate::host::Host;
 use crate::outbox::Outbox;
 use crate::processor::Processor;
@@ -23,7 +23,7 @@ const READ_AHEAD: usize = 8192;
 /// at most one 8 KiB buffer ahead, only while the caller awaits
 /// [`XmlReader::next`]. An error ends the document.
 pub struct XmlReader<R> {
-    extraction: Extraction<R>,
+    extraction: Extraction<XmlEvents<R>>,
 }
 
 impl<R: AsyncRead + Unpin> XmlReader<R> {
@@ -68,9 +68,10 @@ impl<R: AsyncRead + Unpin> XmlEvents<R> {
             declaration_seen: false,
         }
     }
+}
 
-    /// Process one XML event into `out`. Returns false at the document end.
-    pub(crate) async fn step(&mut self, out: &mut Outbox) -> Result<bool, Error> {
+impl<R: AsyncRead + Unpin> Events for XmlEvents<R> {
+    async fn step(&mut self, out: &mut Outbox) -> Result<bool, Error> {
         self.buffer.clear();
         let event = self.reader.read_event_into_async(&mut self.buffer).await;
         if self.reader.buffer_position() > self.limit as u64

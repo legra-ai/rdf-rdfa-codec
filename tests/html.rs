@@ -1,9 +1,7 @@
 use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
-use rdf_rdfa_codec::{
-    ByteLimit, Config, Error, HtmlReader, NodeLimit, Xhtml1Reader, XhtmlReader, XmlReader,
-};
+use rdf_rdfa_codec::{ByteLimit, Config, Error, HtmlReader, Xhtml1Reader, XhtmlReader, XmlReader};
 use rdf_structural_model::{LanguageTag, Literal, Subject, Term, Triple};
 
 const DOC: &str = "https://example.org/doc";
@@ -42,18 +40,19 @@ fn find<'a>(triples: &'a [Triple], predicate: &str) -> &'a Triple {
 }
 
 #[tokio::test]
-async fn foster_parented_content_leaves_the_table_subject() {
+async fn misplaced_table_content_stays_where_it_appears() {
     let document = r#"<!DOCTYPE html><body>
         <table about="urn:table"><span property="dc:title">Moved</span><tr><td property="dc:subject">Cell</td></tr></table>"#;
     let triples = html(document, &config(4096)).await.unwrap();
+    // Nodes are never moved: no foster parenting out of the table.
     let moved = find(&triples, "http://purl.org/dc/terms/title");
-    assert_eq!(moved.subject(), &Subject::Iri(iri(DOC)));
+    assert_eq!(moved.subject(), &Subject::Iri(iri("urn:table")));
     let cell = find(&triples, "http://purl.org/dc/terms/subject");
     assert_eq!(cell.subject(), &Subject::Iri(iri("urn:table")));
 }
 
 #[tokio::test]
-async fn misnested_formatting_follows_the_settled_tree() {
+async fn misnested_formatting_closes_locally() {
     let document =
         r#"<p about="urn:a"><b>one<p about="urn:b"><span property="dc:title">two</span></b>"#;
     let triples = html(document, &config(4096)).await.unwrap();
@@ -68,30 +67,6 @@ async fn the_byte_limit_bounds_the_document() {
     let result = html(&document, &config(128)).await;
     assert!(
         matches!(result, Err(Error::InputLimit { limit: 128 })),
-        "{result:?}"
-    );
-}
-
-#[tokio::test]
-async fn the_node_limit_bounds_the_settled_tree() {
-    let document = "<div></div>".repeat(64);
-    let limited = config(4096).with_node_limit(NodeLimit::new(NonZeroUsize::new(16).unwrap()));
-    let result = html(&document, &limited).await;
-    assert!(
-        matches!(result, Err(Error::NodeLimit { limit: 16 })),
-        "{result:?}"
-    );
-    assert!(html(&document, &config(4096)).await.is_ok());
-}
-
-#[tokio::test]
-async fn implied_elements_count_against_the_node_limit() {
-    // Four input tags settle into html, head, body, table, tbody, tr and td.
-    let document = "<table><td>a</td></table>";
-    let limited = config(4096).with_node_limit(NodeLimit::new(NonZeroUsize::new(6).unwrap()));
-    let result = html(document, &limited).await;
-    assert!(
-        matches!(result, Err(Error::NodeLimit { limit: 6 })),
         "{result:?}"
     );
 }

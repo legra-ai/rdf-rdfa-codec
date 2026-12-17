@@ -1,12 +1,16 @@
 //! The pull loop shared by every reader.
 
 use rdf_structural_model::Triple;
-use tokio::io::AsyncRead;
 
 use crate::Error;
 use crate::copy::{DeferredCopies, PatternCopier};
 use crate::outbox::Outbox;
-use crate::xml_reader::XmlEvents;
+
+/// A document read event by event into RDFa statements.
+pub(crate) trait Events {
+    /// Process one parser event into `out`. Returns false at the document end.
+    async fn step(&mut self, out: &mut Outbox) -> Result<bool, Error>;
+}
 
 /// Where a document's extraction stands.
 enum Stage {
@@ -21,20 +25,20 @@ enum Stage {
 }
 
 /// Turns parser events into statements, one per pull.
-pub(crate) struct Extraction<R> {
-    events: XmlEvents<R>,
+pub(crate) struct Extraction<E> {
+    events: E,
     out: Outbox,
     copier: Option<PatternCopier>,
     stage: Stage,
 }
 
-impl<R: AsyncRead + Unpin> Extraction<R> {
-    pub(crate) fn new(events: XmlEvents<R>) -> Self {
+impl<E: Events> Extraction<E> {
+    pub(crate) fn new(events: E) -> Self {
         Self::with_copier(events, None)
     }
 
     /// Extraction that expands `rdfa:copy` links to `rdfa:Pattern` resources.
-    pub(crate) fn with_copier(events: XmlEvents<R>, copier: Option<PatternCopier>) -> Self {
+    pub(crate) fn with_copier(events: E, copier: Option<PatternCopier>) -> Self {
         Self {
             events,
             out: Outbox::default(),

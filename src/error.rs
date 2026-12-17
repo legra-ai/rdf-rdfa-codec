@@ -13,8 +13,6 @@ pub enum Error {
     InputLimit { limit: usize },
     #[error("document exceeds the {limit}-element depth budget")]
     DepthLimit { limit: usize },
-    #[error("HTML document exceeds the {limit}-node tree budget")]
-    NodeLimit { limit: usize },
     #[error("active RDFa list mappings exceed the {limit}-entry budget")]
     ListLimit { limit: usize },
     #[error("retained rdfa:Pattern statements exceed the {limit}-byte budget")]

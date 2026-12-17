@@ -28,11 +28,7 @@ impl Processor {
         position: u64,
         out: &mut Outbox,
     ) -> Result<(), Error> {
-        if self.frames.len() == self.config.max_depth.get() {
-            return Err(Error::DepthLimit {
-                limit: self.config.max_depth.get(),
-            });
-        }
+        self.check_depth()?;
         if matches!(
             resolver.resolve_element(element.name()).0,
             ResolveResult::Unknown(_)
@@ -42,8 +38,33 @@ impl Processor {
         if self.open_xml_literals > 0 {
             self.capture(&["<", element.as_ref(), ">"])?;
         }
+        let attrs = Attributes::read(self.host, resolver, element)?;
+        self.open(attrs, position, out)
+    }
+
+    /// Fail when one more open element would pass the depth limit.
+    pub(crate) fn check_depth(&self) -> Result<(), Error> {
+        if self.frames.len() == self.config.max_depth.get() {
+            return Err(Error::DepthLimit {
+                limit: self.config.max_depth.get(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Whether markup is being captured for an open XML literal.
+    pub(crate) fn captures_xml(&self) -> bool {
+        self.open_xml_literals > 0
+    }
+
+    /// Open an element with `attrs`, whose start ends at `position`.
+    pub(crate) fn open(
+        &mut self,
+        attrs: Attributes,
+        position: u64,
+        out: &mut Outbox,
+    ) -> Result<(), Error> {
         let host = self.host;
-        let attrs = Attributes::read(host, resolver, element)?;
         let (mut frame, property_object) =
             frame_and_property_object(&self.frames, &attrs, &self.config, position)?;
         frame.xml_namespaces = attrs.xml_namespaces;
