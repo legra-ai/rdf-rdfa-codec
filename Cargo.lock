@@ -1872,7 +1872,7 @@ dependencies = [
 
 [[package]]
 name = "rdf-rdfa-codec"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "graph-rdfa-processor",
  "html5ever 0.40.1",
