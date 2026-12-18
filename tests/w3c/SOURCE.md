@@ -76,18 +76,53 @@ suite renderer, with the case URL as input and query base and as the
 blank-node scope. `html5` cases run through `read_html`, `xhtml5` cases
 through `read_xhtml` and `xhtml1` cases through `read_xhtml1`.
 
-| Suite | Cases | Matching ASK | Unsupported | Parser failure | Wrong ASK |
-|---|---:|---:|---:|---:|---:|
-| [html5](html5-baseline.tsv) | 170 | 170 | 0 | 0 | 0 |
-| [xhtml5](xhtml5-baseline.tsv) | 177 | 176 | 0 | 0 | 1 |
-| [xhtml1](xhtml1-baseline.tsv) | 181 | 180 | 0 | 0 | 1 |
+| Suite | Cases | Matching ASK | Suite erratum | Unsupported | Parser failure | Wrong ASK |
+|---|---:|---:|---:|---:|---:|---:|
+| [html5](html5-baseline.tsv) | 170 | 170 | 0 | 0 | 0 | 0 |
+| [xhtml5](xhtml5-baseline.tsv) | 177 | 176 | 1 | 0 | 0 | 0 |
+| [xhtml1](xhtml1-baseline.tsv) | 181 | 180 | 1 | 0 | 0 | 0 |
 
-The remaining wrong ASK is case `0198` in both XHTML suites. Its query
-requires one exact XML literal lexical form, which puts attributes before
-namespace declarations and declares the RDFa `prefix` mappings as XML
-namespaces. The reader emits the canonical XML literal form shared with the
-XML suite, which orders namespace declarations first and declares only XML
-namespaces in scope. Matching the query would require a non-canonical
-serialization, so the case stays recorded as a wrong ASK.
+### Suite erratum: case `0198`
+
+A case is recorded as `erratum` only when its upstream query fails and a
+corrected query, differing only by the textual replacements listed in
+`Erratum::ALL` in `tests/w3c_html.rs`, gives the expected ASK. Both queries
+run against the same graph from the reader.
+
+Case [`0198`](https://github.com/rdfa/rdfa-website/blob/135c1a467f646d698b20ccefd970bea2a6ea4e94/tests/0198.sparql)
+expects this `foaf:name` XML literal on the `xhtml1` and `xhtml5` hosts:
+
+```text
+<span property="foaf:firstName" xmlns="http://www.w3.org/1999/xhtml" xmlns:foaf="http://xmlns.com/foaf/0.1/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">Mark</span> ...
+```
+
+The reader emits, and the corrected query expects:
+
+```text
+<span xmlns="http://www.w3.org/1999/xhtml" property="foaf:firstName">Mark</span> ...
+```
+
+[RDFa Core 1.1 §7.5 step 11](https://www.w3.org/TR/rdfa-core/#s_sequence)
+defines the serialized content of an XML literal "as defined in Exclusive XML
+Canonicalization Version 1.0", and requires child elements to carry "the
+current XML namespace declarations". The expected literal contradicts that
+in two ways:
+
+1. Exclusive XML Canonicalization (§3) inherits Canonical XML 1.0 §2.2, which
+   writes namespace nodes before attribute nodes. The expected literal puts
+   `property` first.
+2. For `rdfa1.1` the suite renderer
+   ([`core.rb` `get_test_content`](https://github.com/rdfa/rdfa-website/blob/135c1a467f646d698b20ccefd970bea2a6ea4e94/lib/crazyivan/core.rb#L264))
+   turns the test's `{"foaf": ..., "rdf": ...}` header into an RDFa
+   `prefix="foaf: ... rdf: ..."` attribute. It emits `xmlns:foaf` and
+   `xmlns:rdf` only for `rdfa1.0`. In the RDFa 1.1 document these are RDFa
+   prefix mappings, not XML namespaces in scope, so they must not appear in
+   the literal. The expected value is the RDFa 1.0 serialization.
+
+Upstream reporting: the suite repository
+[rdfa/rdfa-website](https://github.com/rdfa/rdfa-website) is archived with
+GitHub issues disabled, and its pinned revision `135c1a4` is still the tip of
+its default branch, so no upstream issue can be filed or linked. The RDFa
+Working Group is closed. This section is the erratum of record.
 
 Run `cargo test --locked --test w3c_html -- --nocapture` to see the reports.
