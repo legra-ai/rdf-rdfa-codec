@@ -81,7 +81,8 @@ bounded capture buffer.
 RDFa 1.0 remains open.
 The [pinned HTML+RDFa and XHTML+RDFa qualification](tests/w3c/SOURCE.md#pinned-htmlrdfa-11-and-xhtmlrdfa-11-qualification)
 matches 170 of 170 `html5`, 176 of 177 `xhtml5` and 180 of 181 `xhtml1`
-cases. The [pinned XML+RDFa 1.1 qualification](tests/w3c/SOURCE.md) runs all 126
+cases. The remaining case, `0198`, is a recorded suite erratum: its expected
+XML literal contradicts RDFa Core 1.1 §7.5 step 11. The [pinned XML+RDFa 1.1 qualification](tests/w3c/SOURCE.md) runs all 126
 applicable suite cases. The baseline records 126 matches, with no unsupported inputs, parser failures or wrong ASK results. The tests exercise the RDFa Core literal and context rules
 through the public asynchronous reader. Ten separately adapted list cases
 pass through the XML wrapper. Two also require exact expected graph equality.

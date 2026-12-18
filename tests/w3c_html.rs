@@ -19,6 +19,53 @@ const FIXTURES: &str = include_str!("w3c/html-fixtures.jsonl");
 const MANIFEST: &str = include_str!("w3c/manifest.ttl");
 const VERSION: &str = "http://rdfa.info/test-suite/test-cases/rdfa1.1";
 
+/// A suite case whose expected result contradicts the specification.
+///
+/// The harness records the case as `erratum` only when the upstream query
+/// fails and the corrected query, which differs only by `replacements`,
+/// gives the expected ASK. See `w3c/SOURCE.md` for the evidence.
+struct Erratum {
+    id: &'static str,
+    replacements: &'static [(&'static str, &'static str)],
+}
+
+impl Erratum {
+    /// RDFa Core 1.1 §7.5 step 11: Exclusive XML Canonicalization orders the
+    /// namespace axis before attributes, and only XML namespaces in scope are
+    /// declared. The RDFa 1.1 renderer binds `foaf` and `rdf` with `@prefix`,
+    /// so they are not XML namespaces. The expected literal is the RDFa 1.0 form.
+    const ALL: &'static [Self] = &[Self {
+        id: "0198",
+        replacements: &[
+            (
+                r#"<span property=\"foaf:firstName\" xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:foaf=\"http://xmlns.com/foaf/0.1/\" xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"#,
+                r#"<span xmlns=\"http://www.w3.org/1999/xhtml\" property=\"foaf:firstName\">"#,
+            ),
+            (
+                r#"<span property=\"foaf:surname\" xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:foaf=\"http://xmlns.com/foaf/0.1/\" xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"#,
+                r#"<span xmlns=\"http://www.w3.org/1999/xhtml\" property=\"foaf:surname\">"#,
+            ),
+        ],
+    }];
+
+    fn find(id: &str) -> Option<&'static Self> {
+        Self::ALL.iter().find(|erratum| erratum.id == id)
+    }
+
+    fn correct(&self, query: &str) -> String {
+        self.replacements
+            .iter()
+            .fold(query.to_owned(), |query, (from, to)| {
+                assert!(
+                    query.contains(from),
+                    "erratum {} no longer applies",
+                    self.id
+                );
+                query.replace(from, to)
+            })
+    }
+}
+
 /// One pinned host-language suite of the RDFa test manifest.
 #[derive(Clone, Copy)]
 enum Suite {
@@ -199,11 +246,6 @@ impl Suite {
         let document = self.render(fixture["markup"].as_str().unwrap());
         let base = format!("{}/{id}.{}", self.path(), self.suffix());
         let query_text = self.render_paths(fixture["query"].as_str().unwrap());
-        let query = SparqlEvaluator::new()
-            .with_base_iri(base.clone())
-            .unwrap()
-            .parse_query(&query_text)
-            .unwrap_or_else(|error| panic!("query for {base}: {error}"));
         let config = Config::new(
             Iri::parse_owned(base.clone()).unwrap(),
             ByteLimit::new(NonZeroUsize::new(1024 * 1024).unwrap()),
@@ -214,15 +256,30 @@ impl Suite {
         if let Err(reason) = self.read(document.as_bytes(), &config, &graph).await {
             return reason;
         }
-        let QueryResults::Boolean(actual) = query.on_store(&graph).execute().unwrap() else {
-            panic!("fixture {id} did not give an ASK result")
-        };
+        let actual = Self::ask(&graph, &query_text, &base);
         if actual == expected {
-            "pass"
-        } else {
-            "wrong-ask"
+            return "pass".to_owned();
         }
-        .to_owned()
+        match Erratum::find(id) {
+            Some(erratum)
+                if Self::ask(&graph, &erratum.correct(&query_text), &base) == expected =>
+            {
+                "erratum".to_owned()
+            }
+            _ => "wrong-ask".to_owned(),
+        }
+    }
+
+    fn ask(graph: &Store, query: &str, base: &str) -> bool {
+        let query = SparqlEvaluator::new()
+            .with_base_iri(base.to_owned())
+            .unwrap()
+            .parse_query(query)
+            .unwrap_or_else(|error| panic!("query for {base}: {error}"));
+        let QueryResults::Boolean(actual) = query.on_store(graph).execute().unwrap() else {
+            panic!("fixture {base} did not give an ASK result")
+        };
+        actual
     }
 }
 
