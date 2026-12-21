@@ -9,8 +9,10 @@ use quick_xml::name::ResolveResult;
 use quick_xml::{NsReader, XmlVersion};
 use tokio::io::{AsyncRead, BufReader, ReadBuf};
 
+use crate::ReaderBuffers;
+use crate::budget::MemoryPlan;
+
 const XHTML: &str = "http://www.w3.org/1999/xhtml";
-const READ_AHEAD: usize = 8192;
 
 /// A source that keeps a copy of every byte read through it.
 ///
@@ -53,13 +55,15 @@ impl<R: AsyncRead + Unpin> Head<R> {
     ///
     /// Malformed input ends the read-ahead without a base; the extraction
     /// pass that follows reports the error.
-    pub(crate) async fn read(source: R) -> Self {
+    ///
+    /// It reads through `buffers`, which are left ready for the extraction.
+    pub(crate) async fn read(source: R, plan: MemoryPlan, buffers: &mut ReaderBuffers) -> Self {
         let recording = Recording {
             source,
-            recorded: Vec::new(),
+            recorded: std::mem::take(&mut buffers.xml.head),
         };
-        let mut reader = NsReader::from_reader(BufReader::with_capacity(READ_AHEAD, recording));
-        let mut buffer = Vec::new();
+        let mut reader = NsReader::from_reader(BufReader::with_capacity(plan.max_input, recording));
+        let mut buffer = std::mem::take(&mut buffers.xml.event);
         let mut depth = 0_usize;
         let base = loop {
             buffer.clear();
@@ -97,6 +101,7 @@ impl<R: AsyncRead + Unpin> Head<R> {
             }
         };
         let recording = reader.into_inner().into_inner();
+        buffers.xml.event = buffer;
         Self {
             bytes: recording.recorded,
             rest: recording.source,

@@ -1,15 +1,13 @@
 //! Fixed RDFa Core initial context, W3C 2020-05-09.
 //! <https://www.w3.org/2011/rdfa-context/rdfa-1.1>
 
-use iri_rfc3987::Iri;
-
-use crate::curie::CurieScope;
+use crate::curie::InitialContext;
 use crate::host::Host;
 
 /// The prefix mappings of the RDFa Core initial context, the outermost
 /// scope of every document.
-pub(crate) fn scope(base: Iri<String>) -> CurieScope {
-    CurieScope::document(PREFIXES, base)
+pub(crate) fn prefixes() -> InitialContext {
+    InitialContext::new(PREFIXES)
 }
 
 const PREFIXES: [(&str, &str); 47] = [

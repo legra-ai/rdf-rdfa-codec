@@ -5,8 +5,7 @@ use iri_rfc3987::{Iri, IriRef};
 use rdf_structural_model::{BlankNodeId, LanguageTag, Subject};
 
 use crate::attributes::Attributes;
-use crate::curie::CurieScope;
-use crate::initial_context;
+use crate::curie::{CurieScope, InitialContext};
 use crate::terms::{resolve, tokens, xml_space};
 use crate::{Config, Error};
 
@@ -53,6 +52,7 @@ pub(crate) fn frame_and_property_object(
     parents: &[Frame],
     attrs: &Attributes,
     config: &Config,
+    initial: &InitialContext,
     element_end: u64,
 ) -> Result<(Frame, Option<Subject>), Error> {
     let inherited_base = parents
@@ -117,7 +117,7 @@ pub(crate) fn frame_and_property_object(
             .location
             .clone()
             .unwrap_or_else(|| active_base.clone());
-        Some(initial_context::scope(base).declare(declarations))
+        Some(CurieScope::document(initial.clone(), base).declare(declarations))
     } else if declarations.is_empty() {
         None
     } else {

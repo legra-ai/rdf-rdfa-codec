@@ -3,6 +3,9 @@
 use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
+use memory_budget::reader::{MemoryBudget, MemoryBudgetError};
+
+use crate::budget::MemoryPlan;
 
 /// The largest number of input bytes accepted for one document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +31,7 @@ pub struct Config {
     pub(crate) blank_node_scope: Option<Iri<String>>,
     /// The document location, when a `<base>` element replaced it.
     pub(crate) location: Option<Iri<String>>,
+    pub(crate) memory: MemoryPlan,
 }
 
 impl Config {
@@ -39,7 +43,31 @@ impl Config {
             max_list_entries: NonZeroUsize::new(1024).unwrap(),
             blank_node_scope: None,
             location: None,
+            memory: MemoryPlan::DEFAULT_PLAN,
         }
+    }
+
+    /// The smallest memory budget: a 512-byte input buffer.
+    pub const MINIMUM_MEMORY_BUDGET: MemoryBudget = MemoryPlan::MINIMUM;
+
+    /// The default memory budget: an 8 KiB input buffer.
+    pub const DEFAULT_MEMORY_BUDGET: MemoryBudget = MemoryPlan::DEFAULT;
+
+    /// Set the size of the reader's input buffer. The XML and XHTML readers
+    /// allocate it at once; the HTML reader starts at 8 KiB at most and
+    /// doubles while reads fill it. The budget changes speed and memory,
+    /// never which statements are read or when one is returned.
+    ///
+    /// It is *not* a cap on the reader's whole heap. What a document forces
+    /// the reader to hold comes on top, under the other limits; the README
+    /// lists every part.
+    ///
+    /// # Errors
+    ///
+    /// A budget below [`Config::MINIMUM_MEMORY_BUDGET`].
+    pub fn with_memory_budget(mut self, budget: MemoryBudget) -> Result<Self, MemoryBudgetError> {
+        self.memory = MemoryPlan::try_new(budget)?;
+        Ok(self)
     }
 
     /// Bound the number of list predicates across currently open scopes.
