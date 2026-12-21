@@ -37,7 +37,7 @@ external resources.
 Every reader is a pull reader. It takes a Tokio `AsyncRead` and a `Config`
 with a `ByteLimit` for the document and a nesting limit, and hands out one
 statement per `next().await`. Input is read only while the caller awaits
-`next`, at most one 8 KiB buffer ahead, so a caller that stops pulling stops
+`next`, at most one input buffer (8 KiB by default) ahead, so a caller that stops pulling stops
 the reads. Each parser event's statements are handed out before the next
 event is read. XML token size and the shared buffer for open text-valued
 properties are bounded by the document byte limit. An error ends the
@@ -153,7 +153,7 @@ without an XML form inside an XML literal make the document unsupported.
 Memory is bounded per document by the element depth limit and the literal
 and pattern budgets, not by the document size; beyond those, only the
 events before the body are held until the base IRI is settled. The source is read in
-8 KiB slices only while the caller awaits `next`, and the tokenizer is
+one input buffer at a time only while the caller awaits `next`, and the tokenizer is
 suspended after every tag. The `ByteLimit` caps the input that is read.
 The XHTML readers read the document head ahead, up to the first `<base>`,
 the end of `head` or the first other child of the root, so that `<base>`
@@ -162,6 +162,90 @@ The rest of the document is read on demand. Held-back pattern statements and
 `rdfa:copy` links are charged against the byte limit. A reader
 holds one document and releases it before it returns, so memory does not
 accumulate across documents.
+
+## Memory
+
+`Config::with_memory_budget` sets the size of the input buffer of every
+reader. It changes speed and memory, never which statements are read or when
+one is returned: a statement is returned as soon as its bytes have arrived.
+
+```rust,ignore
+use rdf_rdfa_codec::MemoryBudget;
+
+let config = config.with_memory_budget(MemoryBudget::new(16 * 1024))?;
+```
+
+`MemoryBudget` and `MemoryBudgetError` come from
+[`memory-budget`](https://docs.rs/memory-budget/latest/memory_budget/reader/),
+which the other codecs share. The default is 8 KiB and the minimum,
+`Config::MINIMUM_MEMORY_BUDGET`, 512 bytes; less is refused. The XML and
+XHTML readers allocate the buffer at once. The HTML reader starts at 8 KiB at
+most and doubles only while reads fill it.
+
+Every read of a `tokio::fs::File` is a round trip to another thread, so there
+a larger buffer pays. In memory it gains nothing. Time relative to release
+0.0.9, and peak heap, for one document of 10,000 products read through
+`tokio::fs::File`:
+
+| Budget | XML | HTML | XHTML | Peak heap, XML | HTML | XHTML |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 512 B | 2.29 | 1.81 | 2.22 | 20 KiB | 22 KiB | 21 KiB |
+| 4 KiB | 1.11 | 1.07 | 1.11 | 27 KiB | 36 KiB | 32 KiB |
+| 8 KiB (default) | 1.01 | 1.01 | 1.03 | 35 KiB | 52 KiB | 44 KiB |
+| 16 KiB | 0.97 | 0.98 | 0.98 | 51 KiB | 84 KiB | 68 KiB |
+| 64 KiB | 0.93 | 0.96 | 0.94 | 147 KiB | 276 KiB | 257 KiB |
+
+### Many documents
+
+`into_buffers` takes the buffers out of a reader that has finished, failed or
+stopped anywhere, and `with_buffers` reads the next document in them, in any
+host language:
+
+```rust,ignore
+let mut buffers = ReaderBuffers::new();
+for (source, config) in documents {
+    let mut reader = HtmlReader::with_buffers(source, &config, buffers);
+    while let Some(triple) = reader.next().await? {
+        // use the statement
+    }
+    buffers = reader.into_buffers();
+}
+```
+
+No state of a document passes to the next: its base, prefixes, vocabulary,
+language, lists, blank nodes and patterns are dropped. Only allocations and
+the prefixes of the RDFa initial context, which no document changes, are
+reused. The buffers retain at most the memory budget and about 130 KiB,
+usually far less. Time relative to a new reader of release 0.0.9 per document:
+
+| Documents, default budget | XML | HTML | XHTML |
+| --- | ---: | ---: | ---: |
+| No RDFa, about 100 bytes, in memory | 0.12 | 0.26 | 0.27 |
+| 1 to 11 products, in memory | 0.81 | 0.88 | 0.83 |
+| 1 to 11 products, through `tokio::fs::File` | 0.87 | 0.91 | 0.88 |
+| The same files, each read with `tokio::fs::read` | 0.62 | 0.75 | 0.68 |
+
+So read a small file whole and parse it from memory. A larger budget does not
+help small files. These are medians over eight hosted runners with four
+different CPUs, nine rounds each.
+
+### What the budget does not cover
+
+The budget is not a cap on the reader's heap. These parts depend on the
+document and come on top:
+
+| Memory | Limit |
+| --- | --- |
+| The XML event or HTML token being read, and its statements | the document's `ByteLimit` |
+| Open elements with their prefixes, language and subjects | the nesting limit |
+| Text of open literals and XML literals | the `ByteLimit` and the XML literal limit |
+| Live lists | `with_list_limit`, 1,024 by default |
+| Statements held back for `rdfa:copy` patterns | the `ByteLimit` |
+| The head of an XHTML document, read ahead for `<base>` | the `ByteLimit` |
+| The prefixes of the initial context | fixed, about 10 KiB |
+
+The source has its own memory: `tokio::fs::File` buffers as much as the
+reader asks for.
 
 ## Standards and conformance targets
 

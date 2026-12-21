@@ -33,18 +33,19 @@ pub(crate) struct Extraction<E> {
 }
 
 impl<E: Events> Extraction<E> {
-    pub(crate) fn new(events: E) -> Self {
-        Self::with_copier(events, None)
-    }
-
-    /// Extraction that expands `rdfa:copy` links to `rdfa:Pattern` resources.
-    pub(crate) fn with_copier(events: E, copier: Option<PatternCopier>) -> Self {
+    /// Extraction through the emptied `out`. With a `copier` it expands `rdfa:copy` links to `rdfa:Pattern` resources.
+    pub(crate) fn new(events: E, copier: Option<PatternCopier>, out: Outbox) -> Self {
         Self {
             events,
-            out: Outbox::default(),
+            out,
             copier,
             stage: Stage::Events,
         }
+    }
+
+    /// The document's events and the emptied outbox.
+    pub(crate) fn into_parts(self) -> (E, Outbox) {
+        (self.events, self.out.emptied())
     }
 
     /// The next statement, or `None` once the document has ended.

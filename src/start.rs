@@ -66,7 +66,7 @@ impl Processor {
     ) -> Result<(), Error> {
         let host = self.host;
         let (mut frame, property_object) =
-            frame_and_property_object(&self.frames, &attrs, &self.config, position)?;
+            frame_and_property_object(&self.frames, &attrs, &self.config, &self.initial, position)?;
         frame.xml_namespaces = attrs.xml_namespaces;
         frame.list_owner = list_owner(&self.frames, &frame);
         self.lists.open(frame.list_owner == self.frames.len());

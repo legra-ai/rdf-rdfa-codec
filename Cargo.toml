@@ -15,6 +15,7 @@ include = ["/src", "/tests", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICEN
 html5ever = "0.40.1"
 iri-namespace = "0.2.26"
 iri-rfc3987 = "0.3.22"
+memory-budget = { version = "0.1.35", default-features = false }
 quick-xml = { version = "0.42.0", features = ["async-tokio"] }
 rdf-reasoning = "2.23.13"
 rdf-structural-model = "0.7.32"

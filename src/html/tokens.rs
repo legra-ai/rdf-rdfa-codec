@@ -6,13 +6,8 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 
 use super::event::HtmlEvent;
 use super::sink::EventSink;
+use crate::budget::{MemoryPlan, Window};
 use crate::{ByteLimit, Error};
-
-/// Input is read on demand in slices of this size.
-const READ_AHEAD: usize = 8192;
-
-/// The longest incomplete UTF-8 sequence carried between slices.
-const UTF8_CARRY: usize = 3;
 
 /// The html5ever tokenizer with the buffer it consumes.
 ///
@@ -34,34 +29,39 @@ unsafe impl Send for Lexer {}
 
 /// Reads one HTML document and hands out its element events one at a time.
 ///
-/// bounded: one input slice, an incomplete UTF-8 sequence, the tokenizer's
-/// current token, and the events of one tag.
+/// bounded: one input buffer and its decoded text, the tokenizer's current
+/// token, and the events of one tag.
 pub(crate) struct HtmlTokens<R> {
     source: R,
     lexer: Lexer,
-    // bounded: one input slice.
-    slice: Box<[u8; READ_AHEAD]>,
-    // bounded: at most UTF8_CARRY bytes of a split character.
-    carry: Vec<u8>,
+    input: Window,
+    /// The bytes of a split character at the front of `input`, at most
+    /// three, which the next read completes.
+    carried: usize,
     read: usize,
     limit: ByteLimit,
     ended: bool,
 }
 
 impl<R: AsyncRead + Unpin> HtmlTokens<R> {
-    pub(crate) fn new(source: R, limit: ByteLimit) -> Self {
+    pub(crate) fn new(source: R, limit: ByteLimit, plan: MemoryPlan, input: Vec<u8>) -> Self {
         Self {
             source,
             lexer: Lexer {
                 tokenizer: Tokenizer::new(EventSink::default(), TokenizerOpts::default()),
                 input: BufferQueue::default(),
             },
-            slice: Box::new([0; READ_AHEAD]),
-            carry: Vec::with_capacity(UTF8_CARRY + READ_AHEAD),
+            input: Window::new(plan, input),
+            carried: 0,
             read: 0,
             limit,
             ended: false,
         }
+    }
+
+    /// The input buffer; what it holds is room for the next document.
+    pub(crate) fn into_input(self) -> Vec<u8> {
+        self.input.bytes
     }
 
     /// The next element event, or `None` after the last one.
@@ -78,7 +78,12 @@ impl<R: AsyncRead + Unpin> HtmlTokens<R> {
                 let _ = self.lexer.tokenizer.feed(&self.lexer.input);
                 continue;
             }
-            let count = self.source.read(&mut self.slice[..]).await?;
+            let room = &mut self.input.sized(self.carried)[self.carried..];
+            let size = room.len();
+            let count = self.source.read(room).await?;
+            if count == size {
+                self.input.filled();
+            }
             if count == 0 {
                 self.end();
                 continue;
@@ -89,17 +94,17 @@ impl<R: AsyncRead + Unpin> HtmlTokens<R> {
                     limit: self.limit.get(),
                 });
             }
-            self.carry.extend_from_slice(&self.slice[..count]);
-            self.decode();
+            self.decode(self.carried + count);
         }
     }
 
-    /// Move the complete UTF-8 prefix of the carried bytes into the input.
+    /// Hand the complete UTF-8 prefix of the first `end` buffered bytes to
+    /// the tokenizer, and carry the rest.
     ///
     /// Invalid sequences become U+FFFD, as in HTML decoding.
-    fn decode(&mut self) {
-        let mut text = String::with_capacity(self.carry.len());
-        let mut rest = &self.carry[..];
+    fn decode(&mut self, end: usize) {
+        let mut text = String::with_capacity(end);
+        let mut rest = &self.input.bytes[..end];
         loop {
             match std::str::from_utf8(rest) {
                 Ok(valid) => {
@@ -123,17 +128,16 @@ impl<R: AsyncRead + Unpin> HtmlTokens<R> {
                 }
             }
         }
-        let remainder = rest.len();
-        let consumed = self.carry.len() - remainder;
-        self.carry.drain(..consumed);
+        self.carried = rest.len();
+        self.input.bytes.copy_within(end - self.carried..end, 0);
         if !text.is_empty() {
             self.lexer.input.push_back(StrTendril::from(text));
         }
     }
 
     fn end(&mut self) {
-        if !self.carry.is_empty() {
-            self.carry.clear();
+        if self.carried > 0 {
+            self.carried = 0;
             self.lexer
                 .input
                 .push_back(StrTendril::from_char(char::REPLACEMENT_CHARACTER));

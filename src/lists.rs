@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, btree_map::Entry};
 use iri_rfc3987::Iri;
 use rdf_structural_model::{BlankNodeId, Subject, Term, Triple};
 
+use crate::budget::RETAINED_ENTRIES;
 use crate::outbox::Outbox;
 use crate::{Config, Error};
 
@@ -11,28 +12,39 @@ const REST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest";
 const NIL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
 
 #[derive(Default)]
-struct List {
+pub(super) struct List {
     nodes: Option<(BlankNodeId, BlankNodeId)>,
 }
+
+/// The list mappings of the open elements.
+pub(super) type ListScopes = Vec<Option<BTreeMap<Iri<String>, List>>>;
 
 /// An element either owns a fresh list map or uses an ancestor's map.
 pub(super) struct Lists {
     scope: Option<Iri<String>>,
     limit: usize,
-    scopes: Vec<Option<BTreeMap<Iri<String>, List>>>,
+    scopes: ListScopes,
     entries: usize,
     next_cell: u64,
 }
 
 impl Lists {
-    pub fn new(config: &Config) -> Self {
+    /// Lists in the emptied `scopes` of an earlier document.
+    pub fn new(config: &Config, scopes: ListScopes) -> Self {
         Self {
             scope: config.blank_node_scope.clone(),
             limit: config.max_list_entries.get(),
-            scopes: Vec::new(),
+            scopes,
             entries: 0,
             next_cell: 0,
         }
+    }
+
+    /// The emptied scopes, for another document.
+    pub fn into_scopes(mut self) -> ListScopes {
+        self.scopes.clear();
+        self.scopes.shrink_to(RETAINED_ENTRIES);
+        self.scopes
     }
 
     pub fn open(&mut self, owns_mapping: bool) {

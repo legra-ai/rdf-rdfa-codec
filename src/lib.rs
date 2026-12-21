@@ -1,6 +1,8 @@
 //! Bounded asynchronous pull extraction of RDFa statements from XML and HTML.
 
 mod attributes;
+mod budget;
+mod buffers;
 mod config;
 mod copy;
 mod curie;
@@ -22,8 +24,10 @@ mod terms;
 mod xhtml_reader;
 mod xml_reader;
 
+pub use buffers::ReaderBuffers;
 pub use config::{ByteLimit, Config};
 pub use error::Error;
 pub use html::HtmlReader;
+pub use memory_budget::reader::{MemoryBudget, MemoryBudgetError};
 pub use xhtml_reader::{Xhtml1Reader, XhtmlReader};
 pub use xml_reader::XmlReader;

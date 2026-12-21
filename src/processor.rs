@@ -8,6 +8,9 @@ use rdf_reasoning::{
 };
 use rdf_structural_model::Term;
 
+use crate::budget::{RETAINED_ENTRIES, RETAINED_TEXT};
+use crate::buffers::ProcessorBuffers;
+use crate::curie::InitialContext;
 use crate::datetime::TimeDatatype;
 use crate::emit::emit_literals;
 use crate::frame::{Frame, LiteralContent, current_subject};
@@ -15,7 +18,7 @@ use crate::host::Host;
 use crate::lists::{self, Lists};
 use crate::outbox::Outbox;
 use crate::terms::literal;
-use crate::{Config, Error};
+use crate::{Config, Error, initial_context};
 
 /// Open element frames, list mappings and literal capture buffers.
 ///
@@ -25,6 +28,7 @@ use crate::{Config, Error};
 pub(crate) struct Processor {
     pub(crate) config: Config,
     pub(crate) host: Host,
+    pub(crate) initial: InitialContext,
     pub(crate) frames: Vec<Frame>,
     pub(crate) lists: Lists,
     // bounded: text of open literal properties, capped by the byte limit.
@@ -36,16 +40,35 @@ pub(crate) struct Processor {
 }
 
 impl Processor {
-    pub(crate) fn new(config: Config, host: Host) -> Self {
+    /// A processor in the emptied buffers of an earlier one.
+    pub(crate) fn new(config: Config, host: Host, buffers: ProcessorBuffers) -> Self {
         Self {
-            lists: Lists::new(&config),
+            lists: Lists::new(&config, buffers.lists),
             config,
             host,
-            frames: Vec::new(),
-            text: String::new(),
+            initial: buffers.initial.unwrap_or_else(initial_context::prefixes),
+            frames: buffers.frames,
+            text: buffers.text,
             pending_literals: 0,
-            xml_fragment: String::new(),
+            xml_fragment: buffers.xml_fragment,
             open_xml_literals: 0,
+        }
+    }
+
+    /// The emptied buffers and the initial context.
+    pub(crate) fn into_buffers(mut self) -> ProcessorBuffers {
+        self.frames.clear();
+        self.frames.shrink_to(RETAINED_ENTRIES);
+        for text in [&mut self.text, &mut self.xml_fragment] {
+            text.clear();
+            text.shrink_to(RETAINED_TEXT);
+        }
+        ProcessorBuffers {
+            initial: Some(self.initial),
+            frames: self.frames,
+            lists: self.lists.into_scopes(),
+            text: self.text,
+            xml_fragment: self.xml_fragment,
         }
     }
 

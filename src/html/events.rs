@@ -9,18 +9,20 @@ use super::markup::XmlMarkup;
 use super::names::ElementNamespace;
 use super::tokens::HtmlTokens;
 use crate::attributes::Attributes;
+use crate::buffers::{ProcessorBuffers, XmlScratch};
 use crate::document::based;
 use crate::extraction::Events;
 use crate::host::Host;
 use crate::outbox::Outbox;
 use crate::processor::Processor;
-use crate::{Config, Error};
+use crate::{Config, Error, ReaderBuffers};
 
 /// Where an HTML document's processing stands.
 enum Stage {
     /// Reading ahead until the base IRI is settled.
     Head {
         config: Box<Config>,
+        buffers: Box<ProcessorBuffers>,
         // bounded: the events before the body begins.
         lookahead: VecDeque<HtmlEvent>,
     },
@@ -41,23 +43,46 @@ pub(crate) struct HtmlEvents<R> {
     stage: Stage,
     /// The number of elements opened so far, which labels generated nodes.
     opened: u64,
+    /// Room for the next XML document; unused by this one.
+    xml: XmlScratch,
 }
 
 impl<R: AsyncRead + Unpin> HtmlEvents<R> {
-    pub(crate) fn new(source: R, config: Config) -> Self {
+    /// Reads in `buffers`, whose outbox is the caller's.
+    pub(crate) fn new(source: R, config: Config, buffers: ReaderBuffers) -> Self {
         Self {
-            tokens: HtmlTokens::new(source, config.max_bytes),
+            tokens: HtmlTokens::new(source, config.max_bytes, config.memory, buffers.input),
             stage: Stage::Head {
                 config: Box::new(config),
+                buffers: Box::new(buffers.processor),
                 lookahead: VecDeque::new(),
             },
             opened: 0,
+            xml: buffers.xml,
+        }
+    }
+
+    /// The emptied buffers.
+    pub(crate) fn into_buffers(self) -> ReaderBuffers {
+        ReaderBuffers {
+            input: self.tokens.into_input(),
+            xml: self.xml,
+            processor: match self.stage {
+                Stage::Head { buffers, .. } => *buffers,
+                Stage::Body { processor, .. } => processor.into_buffers(),
+            },
+            out: Outbox::default(),
         }
     }
 
     /// Read up to the `<base>` element or the body, then start processing.
     async fn settle_base(&mut self) -> Result<(), Error> {
-        let Stage::Head { config, lookahead } = &mut self.stage else {
+        let Stage::Head {
+            config,
+            buffers,
+            lookahead,
+        } = &mut self.stage
+        else {
             return Ok(());
         };
         let mut base = None;
@@ -77,7 +102,11 @@ impl<R: AsyncRead + Unpin> HtmlEvents<R> {
         }
         let based_config = based(config, base.as_deref(), config.max_bytes)?;
         self.stage = Stage::Body {
-            processor: Box::new(Processor::new(based_config, Host::Html)),
+            processor: Box::new(Processor::new(
+                based_config,
+                Host::Html,
+                std::mem::take(buffers),
+            )),
             replay: std::mem::take(lookahead),
         };
         Ok(())
