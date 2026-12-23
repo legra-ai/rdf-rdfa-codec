@@ -5,29 +5,59 @@ use std::collections::VecDeque;
 use rdf_structural_model::Triple;
 
 use crate::budget::RETAINED_ENTRIES;
+use crate::expansion::Expansion;
+use crate::weight::Weight;
+use crate::{Config, Error};
 
-/// The statements one XML event produced, handed out one at a time.
+/// The statements one parser event produced, handed out one at a time.
 ///
-/// bounded: the reader fills it from exactly one parser event and drains it
-/// before it reads another. One element contributes a statement per RDFa
-/// attribute token, plus one `rdf:rest`/closing pair per live list it ends,
-/// itself capped by the list limit.
+/// The reader fills it from exactly one parser event and drains it before it
+/// reads another. One element contributes a statement per RDFa attribute
+/// token, plus one `rdf:rest`/closing pair per live list it ends.
 #[derive(Default)]
-pub(crate) struct Outbox(VecDeque<Triple>);
+pub(crate) struct Outbox {
+    // bounded: the statements of one event, capped by `limit`.
+    statements: VecDeque<Triple>,
+    /// The bytes of the statements since the outbox was last empty.
+    held: usize,
+    limit: usize,
+    /// What the whole document has expanded to.
+    pub(crate) expansion: Expansion,
+}
 
 impl Outbox {
-    pub(crate) fn push(&mut self, triple: Triple) {
-        self.0.push_back(triple);
+    /// This emptied outbox, for a document read under `config`.
+    pub(crate) fn within(self, config: &Config) -> Self {
+        Self {
+            limit: config.max_element_bytes.get(),
+            ..self
+        }
+    }
+
+    pub(crate) fn push(&mut self, triple: Triple) -> Result<(), Error> {
+        let bytes = triple.weight() + size_of::<Triple>();
+        self.expansion.charge(bytes)?;
+        if self.statements.is_empty() {
+            self.held = 0;
+        } else if self.held.saturating_add(bytes) > self.limit {
+            return Err(Error::ElementLimit { limit: self.limit });
+        }
+        self.held = self.held.saturating_add(bytes);
+        self.statements.push_back(triple);
+        Ok(())
     }
 
     /// The emptied outbox, for another document.
     pub(crate) fn emptied(mut self) -> Self {
-        self.0.clear();
-        self.0.shrink_to(RETAINED_ENTRIES);
-        self
+        self.statements.clear();
+        self.statements.shrink_to(RETAINED_ENTRIES);
+        Self {
+            statements: self.statements,
+            ..Self::default()
+        }
     }
 
     pub(crate) fn pop(&mut self) -> Option<Triple> {
-        self.0.pop_front()
+        self.statements.pop_front()
     }
 }

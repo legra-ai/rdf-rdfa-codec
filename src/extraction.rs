@@ -1,15 +1,21 @@
 //! The pull loop shared by every reader.
 
-use rdf_structural_model::Triple;
+use rdf_structural_model::{DocumentPosition, Triple};
 
-use crate::Error;
 use crate::copy::{DeferredCopies, PatternCopier};
 use crate::outbox::Outbox;
+use crate::{Config, Error};
 
 /// A document read event by event into RDFa statements.
 pub(crate) trait Events {
+    /// Whether dropping a pending [`Self::step`] loses no input.
+    const RESUMES: bool;
+
     /// Process one parser event into `out`. Returns false at the document end.
     async fn step(&mut self, out: &mut Outbox) -> Result<bool, Error>;
+
+    /// Where the event of the last step starts.
+    fn position(&self) -> DocumentPosition;
 }
 
 /// Where a document's extraction stands.
@@ -20,8 +26,10 @@ enum Stage {
     Ending,
     /// Releasing the statements held back for `rdfa:copy`.
     Deferred(Box<DeferredCopies>),
-    /// The document has ended or failed.
+    /// The document has ended.
     Done,
+    /// Reading failed.
+    Failed,
 }
 
 /// Turns parser events into statements, one per pull.
@@ -30,16 +38,28 @@ pub(crate) struct Extraction<E> {
     out: Outbox,
     copier: Option<PatternCopier>,
     stage: Stage,
+    /// Where reading failed on the document itself.
+    failed_at: Option<DocumentPosition>,
+    /// Set while a step awaits input; still set on entry only when the
+    /// future of an earlier pull was dropped before it completed.
+    reading: bool,
 }
 
 impl<E: Events> Extraction<E> {
     /// Extraction through the emptied `out`. With a `copier` it expands `rdfa:copy` links to `rdfa:Pattern` resources.
-    pub(crate) fn new(events: E, copier: Option<PatternCopier>, out: Outbox) -> Self {
+    pub(crate) fn new(
+        events: E,
+        copier: Option<PatternCopier>,
+        out: Outbox,
+        config: &Config,
+    ) -> Self {
         Self {
             events,
-            out,
+            out: out.within(config),
             copier,
             stage: Stage::Events,
+            failed_at: None,
+            reading: false,
         }
     }
 
@@ -48,11 +68,23 @@ impl<E: Events> Extraction<E> {
         (self.events, self.out.emptied())
     }
 
+    /// Where the document could not be read further.
+    pub(crate) const fn error_position(&self) -> Option<DocumentPosition> {
+        self.failed_at
+    }
+
     /// The next statement, or `None` once the document has ended.
     pub(crate) async fn next(&mut self) -> Result<Option<Triple>, Error> {
+        if std::mem::take(&mut self.reading) && !E::RESUMES {
+            self.stage = Stage::Failed;
+            return Err(Error::Interrupted);
+        }
         let result = self.advance().await;
-        if result.is_err() {
-            self.stage = Stage::Done;
+        if let Err(error) = &result {
+            self.stage = Stage::Failed;
+            if error.is_in_document() {
+                self.failed_at = Some(self.events.position());
+            }
         }
         result
     }
@@ -64,7 +96,10 @@ impl<E: Events> Extraction<E> {
                     if let Some(triple) = self.routed()? {
                         return Ok(Some(triple));
                     }
-                    if !self.events.step(&mut self.out).await? {
+                    self.reading = true;
+                    let more = self.events.step(&mut self.out).await;
+                    self.reading = false;
+                    if !more? {
                         self.stage = Stage::Ending;
                     }
                 }
@@ -78,13 +113,14 @@ impl<E: Events> Extraction<E> {
                     };
                 }
                 Stage::Deferred(deferred) => {
-                    let next = deferred.next();
+                    let next = deferred.next(&mut self.out.expansion)?;
                     if next.is_none() {
                         self.stage = Stage::Done;
                     }
                     return Ok(next);
                 }
                 Stage::Done => return Ok(None),
+                Stage::Failed => return Err(Error::Failed),
             }
         }
     }

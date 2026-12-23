@@ -60,9 +60,7 @@ pub(crate) fn term_or_iri(
         .rev()
         .find_map(|frame| frame.prefix_base.as_ref().or(frame.base.as_ref()))
         .expect("the root frame has a base");
-    if let Some(iri) =
-        CurieScope::innermost(frames.iter().rev()).expand(token, NameSyntax::Rdfa, base)?
-    {
+    if let Some(iri) = CurieScope::expand(frames.iter().rev(), token, NameSyntax::Rdfa, base)? {
         return Ok(Some(iri));
     }
     parse_iri(token.to_owned()).map(Some)
@@ -79,6 +77,28 @@ pub(crate) fn resolve(reference: &str, base: &Iri<String>) -> Result<Iri<String>
         .map_err(|_| Error::Syntax("invalid relative IRI"))
 }
 
+/// The most bytes in a base, a vocabulary or a prefix namespace. The IRIs of
+/// all terms inside its element can repeat it.
+const DECLARED_IRI_BYTES: usize = 4096;
+
+/// Check the length of an IRI that a document declares for later use.
+pub(crate) fn check_declared(iri: &str) -> Result<(), Error> {
+    if iri.len() > DECLARED_IRI_BYTES {
+        return Err(Error::DeclaredIriLimit {
+            limit: DECLARED_IRI_BYTES,
+        });
+    }
+    Ok(())
+}
+
+/// As [`resolve`], for a base or a vocabulary.
+pub(crate) fn resolve_declared(reference: &str, base: &Iri<String>) -> Result<Iri<String>, Error> {
+    check_declared(reference)?;
+    let iri = resolve(reference, base)?;
+    check_declared(iri.as_str())?;
+    Ok(iri)
+}
+
 pub(crate) fn tokens(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| c.is_ascii() && xml_space(c as u8))
         .filter(|token| !token.is_empty())
@@ -93,9 +113,32 @@ pub(crate) fn xml_char(c: char) -> bool {
 }
 
 pub(crate) fn check_xml(text: &str) -> Result<(), Error> {
-    if text.chars().all(xml_char) {
+    // Only control characters and U+FFFE and U+FFFF are refused; the last two
+    // start with the byte 0xEF. The loop has no branch, so it can compare
+    // many bytes at once.
+    let doubtful = text.bytes().fold(false, |doubtful, byte| {
+        doubtful | (byte < b' ') & !xml_space(byte) | (byte == 0xef)
+    });
+    if !doubtful || text.chars().all(xml_char) {
         Ok(())
     } else {
         Err(Error::Syntax("invalid XML character"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{check_xml, xml_char};
+
+    #[test]
+    fn text_is_checked_as_its_characters_are() {
+        for character in '\0'..=char::MAX {
+            let text = character.encode_utf8(&mut [0; 4]).to_owned();
+            assert_eq!(
+                check_xml(&text).is_ok(),
+                xml_char(character),
+                "{character:?}"
+            );
+        }
     }
 }

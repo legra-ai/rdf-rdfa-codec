@@ -7,10 +7,11 @@ use std::task::{Context, Poll};
 use quick_xml::events::Event;
 use quick_xml::name::ResolveResult;
 use quick_xml::{NsReader, XmlVersion};
+use rdf_structural_model::DocumentPosition;
 use tokio::io::{AsyncRead, BufReader, ReadBuf};
 
-use crate::ReaderBuffers;
 use crate::budget::MemoryPlan;
+use crate::{Error, ReaderBuffers};
 
 const XHTML: &str = "http://www.w3.org/1999/xhtml";
 
@@ -47,6 +48,8 @@ pub(crate) struct Head<R> {
     pub(crate) rest: R,
     /// The `href` of the first XHTML `<base>` element in the head.
     pub(crate) base: Option<String>,
+    /// Where that element starts.
+    pub(crate) position: DocumentPosition,
 }
 
 impl<R: AsyncRead + Unpin> Head<R> {
@@ -54,10 +57,16 @@ impl<R: AsyncRead + Unpin> Head<R> {
     /// first other child of the root element, whichever comes first.
     ///
     /// Malformed input ends the read-ahead without a base; the extraction
-    /// pass that follows reports the error.
+    /// pass that follows reports the error. So does nesting deeper than
+    /// `max_depth`. Only a failure of the source is an error here.
     ///
     /// It reads through `buffers`, which are left ready for the extraction.
-    pub(crate) async fn read(source: R, plan: MemoryPlan, buffers: &mut ReaderBuffers) -> Self {
+    pub(crate) async fn read(
+        source: R,
+        plan: MemoryPlan,
+        max_depth: usize,
+        buffers: &mut ReaderBuffers,
+    ) -> Result<Self, Error> {
         let recording = Recording {
             source,
             recorded: std::mem::take(&mut buffers.xml.head),
@@ -65,10 +74,14 @@ impl<R: AsyncRead + Unpin> Head<R> {
         let mut reader = NsReader::from_reader(BufReader::with_capacity(plan.max_input, recording));
         let mut buffer = std::mem::take(&mut buffers.xml.event);
         let mut depth = 0_usize;
+        let mut start;
         let base = loop {
             buffer.clear();
-            let Ok(event) = reader.read_resolved_event_into_async(&mut buffer).await else {
-                break None;
+            start = reader.buffer_position();
+            let event = match reader.read_resolved_event_into_async(&mut buffer).await {
+                Ok(event) => event,
+                Err(error @ quick_xml::Error::Io(_)) => return Err(Error::of_tokenizer(error)),
+                Err(_) => break None,
             };
             let (namespace, event) = event;
             let xhtml = matches!(namespace, ResolveResult::Bound(ns) if ns.0 == XHTML);
@@ -99,13 +112,19 @@ impl<R: AsyncRead + Unpin> Head<R> {
             if opens {
                 depth += 1;
             }
+            if depth > max_depth {
+                break None;
+            }
         };
         let recording = reader.into_inner().into_inner();
         buffers.xml.event = buffer;
-        Self {
-            bytes: recording.recorded,
+        let bytes = recording.recorded;
+        let start = usize::try_from(start).map_or(bytes.len(), |start| start.min(bytes.len()));
+        Ok(Self {
+            position: DocumentPosition::START.after(&bytes[..start]),
+            bytes,
             rest: recording.source,
             base,
-        }
+        })
     }
 }

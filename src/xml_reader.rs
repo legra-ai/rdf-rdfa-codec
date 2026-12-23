@@ -2,8 +2,8 @@
 
 use quick_xml::NsReader;
 use quick_xml::events::Event;
-use rdf_structural_model::Triple;
-use tokio::io::{AsyncRead, AsyncReadExt, BufReader, Take};
+use rdf_structural_model::{DocumentPosition, Triple};
+use tokio::io::AsyncRead;
 
 use crate::budget::RETAINED_TEXT;
 use crate::buffers::XmlScratch;
@@ -12,6 +12,7 @@ use crate::host::Host;
 use crate::outbox::Outbox;
 use crate::processor::Processor;
 use crate::terms::{check_xml, xml_char, xml_space};
+use crate::xml_input::XmlInput;
 use crate::{Config, Error, ReaderBuffers};
 
 /// Pulls RDFa statements from one XML+RDFa document.
@@ -21,7 +22,13 @@ use crate::{Config, Error, ReaderBuffers};
 /// Open XML literals share one fragment buffer bounded by the XML literal
 /// limit. Lists retain bounded head/tail state. The source is read on demand,
 /// at most one input buffer ahead, only while the caller awaits
-/// [`XmlReader::next`]. An error ends the document.
+/// [`XmlReader::next`]. An error ends the document, and
+/// [`XmlReader::error_position`] tells where it could not be read.
+///
+/// Cancellation: dropping a pending `next` future can lose bytes that the
+/// XML tokenizer already consumed. The next call then returns
+/// [`Error::Interrupted`] instead of silently continuing after the gap, and
+/// later calls return [`Error::Failed`].
 pub struct XmlReader<R> {
     extraction: Extraction<XmlEvents<R>>,
 }
@@ -36,7 +43,7 @@ impl<R: AsyncRead + Unpin> XmlReader<R> {
         let out = std::mem::take(&mut buffers.out);
         let events = XmlEvents::new(source, config.clone(), Host::Xml, buffers);
         Self {
-            extraction: Extraction::new(events, None, out),
+            extraction: Extraction::new(events, None, out, config),
         }
     }
 
@@ -54,11 +61,22 @@ impl<R: AsyncRead + Unpin> XmlReader<R> {
     pub async fn next(&mut self) -> Result<Option<Triple>, Error> {
         self.extraction.next().await
     }
+
+    /// Where the document could not be read further: the byte offset and
+    /// line of the start of the XML event (tag, text, comment and so on)
+    /// at which reading failed. It does not depend on how the source divides
+    /// its bytes into reads.
+    ///
+    /// `None` until reading fails, and also when that says nothing about the
+    /// document: the source failed or a read was cancelled.
+    pub const fn error_position(&self) -> Option<DocumentPosition> {
+        self.extraction.error_position()
+    }
 }
 
 /// One XML document read event by event through the RDFa processor.
 pub(crate) struct XmlEvents<R> {
-    reader: NsReader<BufReader<Take<R>>>,
+    reader: NsReader<XmlInput<R>>,
     processor: Processor,
     host: Host,
     limit: usize,
@@ -75,9 +93,8 @@ impl<R: AsyncRead + Unpin> XmlEvents<R> {
     /// Reads in `buffers`, whose outbox is the caller's.
     pub(crate) fn new(source: R, config: Config, host: Host, buffers: ReaderBuffers) -> Self {
         let limit = config.max_bytes.get();
-        let source = source.take((limit as u64).saturating_add(1));
         let mut reader =
-            NsReader::from_reader(BufReader::with_capacity(config.memory.max_input, source));
+            NsReader::from_reader(XmlInput::new(source, config.memory.max_input, limit));
         reader.config_mut().expand_empty_elements = true;
         reader.config_mut().check_comments = true;
         Self {
@@ -107,21 +124,28 @@ impl<R: AsyncRead + Unpin> XmlEvents<R> {
             processor: self.processor.into_buffers(),
             out: Outbox::default(),
         };
-        (source.into_inner(), buffers)
+        (source, buffers)
     }
 }
 
 impl<R: AsyncRead + Unpin> Events for XmlEvents<R> {
+    const RESUMES: bool = false;
+
+    fn position(&self) -> DocumentPosition {
+        self.reader.get_ref().event_position()
+    }
+
     async fn step(&mut self, out: &mut Outbox) -> Result<bool, Error> {
         self.buffer.clear();
+        self.reader.get_mut().begin();
         let event = self.reader.read_event_into_async(&mut self.buffer).await;
-        if self.reader.buffer_position() > self.limit as u64
-            || self.reader.get_ref().get_ref().limit() == 0
-        {
+        let consumed = self.reader.get_ref().consumed();
+        if consumed > self.limit as u64 {
             return Err(Error::InputLimit { limit: self.limit });
         }
+        out.expansion.read_to(consumed);
         let processor = &mut self.processor;
-        match event? {
+        match event.map_err(Error::of_tokenizer)? {
             Event::Start(element) => {
                 if processor.is_outside_root() && self.root_seen {
                     return Err(Error::Syntax("multiple document elements"));

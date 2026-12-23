@@ -13,6 +13,7 @@ use crate::buffers::ProcessorBuffers;
 use crate::curie::InitialContext;
 use crate::datetime::TimeDatatype;
 use crate::emit::emit_literals;
+use crate::expansion::Expansion;
 use crate::frame::{Frame, LiteralContent, current_subject};
 use crate::host::Host;
 use crate::lists::{self, Lists};
@@ -111,6 +112,7 @@ impl Processor {
         if let Some(pending) = frame.pending.take() {
             let content = match pending.content {
                 LiteralContent::Text(start) => {
+                    out.expansion.charge(self.text.len() - start)?;
                     let content = self.text[start..].to_owned();
                     self.pending_literals -= 1;
                     if self.pending_literals == 0 {
@@ -120,6 +122,9 @@ impl Processor {
                 }
                 LiteralContent::Xml(start) => {
                     let context = self.xml_namespace_context();
+                    let names: usize = context.iter().map(|(p, n)| p.len() + n.len()).sum();
+                    let bytes = self.xml_fragment.len() - start + names;
+                    out.expansion.charge(bytes * Expansion::READ_AGAIN)?;
                     let content = canonicalize_xml10_fragment_with_namespace_context(
                         &self.xml_fragment[start..],
                         &context,
