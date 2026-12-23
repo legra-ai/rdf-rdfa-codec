@@ -46,7 +46,7 @@ pub(crate) fn emit_relationships(
                 source.clone(),
                 predicate,
                 resource_term(target.clone()),
-            ));
+            ))?;
         }
     }
     Ok(())
@@ -76,7 +76,7 @@ pub(crate) fn emit_property(
         let Some(predicate) = term_or_iri(predicate, frames, host)? else {
             continue;
         };
-        out.push(Triple::new(subject.clone(), predicate, object.clone()));
+        out.push(Triple::new(subject.clone(), predicate, object.clone()))?;
     }
     Ok(())
 }

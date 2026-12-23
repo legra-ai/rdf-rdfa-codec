@@ -2,7 +2,7 @@
 
 use iri_rfc3987::Iri;
 
-use crate::terms::resolve;
+use crate::terms::resolve_declared;
 use crate::{ByteLimit, Config, Error};
 
 /// The configuration of a document whose `<base>` names `base`.
@@ -14,7 +14,9 @@ pub(crate) fn based(
     let base = match base {
         // The base element sets the document base without its fragment.
         Some(reference) => {
-            let mut base = resolve(reference, &config.base)?.as_str().to_owned();
+            let mut base = resolve_declared(reference, &config.base)?
+                .as_str()
+                .to_owned();
             if let Some(fragment) = base.find('#') {
                 base.truncate(fragment);
             }

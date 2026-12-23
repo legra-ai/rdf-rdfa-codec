@@ -8,12 +8,14 @@ use crate::Error;
 use crate::attributes::Attributes;
 use crate::datetime::TimeDatatype;
 use crate::emit::{append_list_values, emit_literals, emit_property, emit_relationships};
+use crate::expansion::Expansion;
 use crate::frame::{
     Frame, LiteralContent, PendingLiteral, current_subject, frame_and_property_object, list_owner,
 };
 use crate::outbox::Outbox;
 use crate::processor::Processor;
 use crate::terms::{literal, parse_iri, resource_term, term_or_iri, tokens};
+use crate::weight::Weight;
 
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const XML_LITERAL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral";
@@ -71,6 +73,12 @@ impl Processor {
         frame.list_owner = list_owner(&self.frames, &frame);
         self.lists.open(frame.list_owner == self.frames.len());
         self.frames.push(frame);
+        let opened = self.current();
+        if !opened.skip_element {
+            // Its subject is compared and copied, also without a statement.
+            out.expansion
+                .charge(current_subject(&self.frames).weight())?;
+        }
 
         let mut property = attrs.property;
         let mut explicit_literal = None;
@@ -214,7 +222,7 @@ impl Processor {
             Subject::Iri(base.clone()),
             parse_iri(USES_VOCABULARY.to_owned())?,
             Term::Iri(vocabulary.clone()),
-        ));
+        ))?;
         Ok(())
     }
 
@@ -235,7 +243,7 @@ impl Processor {
                 subject.clone(),
                 rdf_type.clone(),
                 Term::Iri(class),
-            ));
+            ))?;
         }
         Ok(())
     }
@@ -280,6 +288,10 @@ impl Processor {
         let Some(incomplete) = &parent.incomplete else {
             return Ok(());
         };
+        // Every child reads the predicates again, also without a statement.
+        let predicates = [&incomplete.rel, &incomplete.rev];
+        let predicates: usize = predicates.into_iter().flatten().map(String::len).sum();
+        out.expansion.charge(predicates * Expansion::READ_AGAIN)?;
         let context = &parents[..=index];
         if incomplete.inlist {
             // The step-10 entry belongs to the parent context, even when the

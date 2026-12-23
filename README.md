@@ -39,9 +39,9 @@ with a `ByteLimit` for the document and a nesting limit, and hands out one
 statement per `next().await`. Input is read only while the caller awaits
 `next`, at most one input buffer (8 KiB by default) ahead, so a caller that stops pulling stops
 the reads. Each parser event's statements are handed out before the next
-event is read. XML token size and the shared buffer for open text-valued
-properties are bounded by the document byte limit. An error ends the
-document; later calls return `None`.
+event is read. An error ends the document: `error_position` tells the byte
+offset and line at which reading failed, and later calls return
+`Error::Failed`.
 
 ```rust,ignore
 let mut reader = XmlReader::new(source, &config);
@@ -162,6 +162,41 @@ The rest of the document is read on demand. Held-back pattern statements and
 `rdfa:copy` links are charged against the byte limit. A reader
 holds one document and releases it before it returns, so memory does not
 accumulate across documents.
+
+## Untrusted input
+
+A document can come from anyone. Whatever it holds, reading it ends in
+statements or in a typed error, within these limits. Each is checked before
+the reader keeps more.
+
+| What the document can grow | Limit | Error |
+| --- | --- | --- |
+| The document, and with it one token, the open text values and the document head read ahead | the `ByteLimit` of `Config::new` | `InputLimit` |
+| Open elements | the nesting limit of `Config::new` | `DepthLimit` |
+| Prefix declarations in scope | `with_prefix_limit`, 256 by default | `PrefixLimit` |
+| XML namespace declarations in scope | 128 | `Xml` |
+| A base, a vocabulary or a prefix namespace | 4,096 bytes | `DeclaredIriLimit` |
+| List predicates in open scopes | `with_list_limit`, 1,024 by default | `ListLimit` |
+| The statements one tag gives, except a single one | `with_element_limit`, 16 MiB by default | `ElementLimit` |
+| Open XML literals | 1 MiB, 64 levels and 65,536 nodes | `XmlLiteral` |
+| Statements of patterns and `rdfa:copy` links held back | the `ByteLimit` | `PatternLimit` |
+| Attributes of one HTML tag | 1,024 | `AttributeLimit` |
+| HTML tags, texts and comments held before the body | 65,536 | `HeadLimit` |
+| All text made, copied or read again | 256 times the bytes read so far, and never less than 16 MiB | `ExpansionLimit` |
+
+The last limit stops documents in which a few bytes stand for many: a long
+subject repeated by every property inside it, relations completed by every
+child, or a pattern copied many times. No reader expands entities that a
+document declares or loads anything a document names.
+
+`error_position` gives the byte offset and line of the tag, comment or text at
+which reading failed, however the source divides its bytes. It is `None` for
+a failure of the source.
+
+Dropping a pending `next` future of `HtmlReader` loses nothing; the next call
+continues. The XML and XHTML readers cannot resume a partly read XML event:
+the next call returns `Error::Interrupted`, never a statement after a gap,
+and later calls return `Error::Failed`.
 
 ## Memory
 

@@ -1,6 +1,6 @@
 //! The public HTML+RDFa reader.
 
-use rdf_structural_model::Triple;
+use rdf_structural_model::{DocumentPosition, Triple};
 use tokio::io::AsyncRead;
 
 use super::events::HtmlEvents;
@@ -15,7 +15,11 @@ use crate::{Config, Error, ReaderBuffers};
 /// demand, at most one input buffer ahead, only while the caller awaits
 /// [`HtmlReader::next`]. Events before the body are held until the base IRI
 /// is settled. `rdfa:copy` statements and pattern statements are held back
-/// until the document ends. An error ends the document.
+/// until the document ends. An error ends the document, and
+/// [`HtmlReader::error_position`] tells where it could not be read.
+///
+/// Cancellation: dropping a pending `next` future loses nothing, and the
+/// next call continues where it waited.
 pub struct HtmlReader<R> {
     extraction: Extraction<HtmlEvents<R>>,
 }
@@ -31,7 +35,7 @@ impl<R: AsyncRead + Unpin> HtmlReader<R> {
         let out = std::mem::take(&mut buffers.out);
         let events = HtmlEvents::new(source, config.clone(), buffers);
         Self {
-            extraction: Extraction::new(events, Some(copier), out),
+            extraction: Extraction::new(events, Some(copier), out, config),
         }
     }
 
@@ -48,5 +52,16 @@ impl<R: AsyncRead + Unpin> HtmlReader<R> {
     /// The next statement, or `None` once the document has ended.
     pub async fn next(&mut self) -> Result<Option<Triple>, Error> {
         self.extraction.next().await
+    }
+
+    /// Where the document could not be read further: the byte offset and
+    /// line of the start of the tag, comment or run of text at which reading
+    /// failed. It does not depend on how the source divides its bytes into
+    /// reads.
+    ///
+    /// `None` until reading fails, and also when the source failed, which
+    /// says nothing about the document.
+    pub const fn error_position(&self) -> Option<DocumentPosition> {
+        self.extraction.error_position()
     }
 }

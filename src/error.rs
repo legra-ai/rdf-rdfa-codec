@@ -17,10 +17,41 @@ pub enum Error {
     ListLimit { limit: usize },
     #[error("retained rdfa:Pattern statements exceed the {limit}-byte budget")]
     PatternLimit { limit: usize },
+    #[error("an element exceeds the {limit}-attribute budget")]
+    AttributeLimit { limit: usize },
+    #[error("prefix declarations in scope exceed the budget of {limit}")]
+    PrefixLimit { limit: usize },
+    #[error("a base, vocabulary or prefix IRI exceeds the {limit}-byte budget")]
+    DeclaredIriLimit { limit: usize },
+    #[error("the content before the body exceeds the {limit}-event budget")]
+    HeadLimit { limit: usize },
+    #[error("the statements of one element exceed the {limit}-byte budget")]
+    ElementLimit { limit: usize },
+    #[error("the document expands to more than {limit} bytes")]
+    ExpansionLimit { limit: u64 },
     #[error("unsupported RDFa construct: {0}")]
     Unsupported(&'static str),
     #[error("invalid XML+RDFa input: {0}")]
     Syntax(&'static str),
     #[error("XML literal canonicalization failed: {0}")]
     XmlLiteral(#[from] RdfXmlCanonicalError),
+    #[error("a pending read was cancelled after consuming input; the reader cannot resume")]
+    Interrupted,
+    #[error("the reader already failed and yields no further statements")]
+    Failed,
+}
+
+impl Error {
+    /// Whether the error is about the document, not about reading it.
+    pub(crate) const fn is_in_document(&self) -> bool {
+        !matches!(self, Self::Io(_) | Self::Interrupted | Self::Failed)
+    }
+
+    /// The failure of the XML tokenizer, or of the source behind it.
+    pub(crate) fn of_tokenizer(error: quick_xml::Error) -> Self {
+        match error {
+            quick_xml::Error::Io(error) => Self::Io(std::io::Error::new(error.kind(), error)),
+            error => Self::Xml(error),
+        }
+    }
 }

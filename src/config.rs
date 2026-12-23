@@ -28,6 +28,8 @@ pub struct Config {
     pub(crate) max_bytes: ByteLimit,
     pub(crate) max_depth: NonZeroUsize,
     pub(crate) max_list_entries: NonZeroUsize,
+    pub(crate) max_prefixes: NonZeroUsize,
+    pub(crate) max_element_bytes: NonZeroUsize,
     pub(crate) blank_node_scope: Option<Iri<String>>,
     /// The document location, when a `<base>` element replaced it.
     pub(crate) location: Option<Iri<String>>,
@@ -41,6 +43,8 @@ impl Config {
             max_bytes,
             max_depth,
             max_list_entries: NonZeroUsize::new(1024).unwrap(),
+            max_prefixes: NonZeroUsize::new(256).unwrap(),
+            max_element_bytes: NonZeroUsize::new(16 * 1024 * 1024).unwrap(),
             blank_node_scope: None,
             location: None,
             memory: MemoryPlan::DEFAULT_PLAN,
@@ -74,6 +78,24 @@ impl Config {
     #[must_use]
     pub fn with_list_limit(mut self, entries: NonZeroUsize) -> Self {
         self.max_list_entries = entries;
+        self
+    }
+
+    /// Bound the number of prefix declarations in scope of one element
+    /// (default: 256).
+    #[must_use]
+    pub fn with_prefix_limit(mut self, declarations: NonZeroUsize) -> Self {
+        self.max_prefixes = declarations;
+        self
+    }
+
+    /// Bound the bytes of the statements that one tag gives (default:
+    /// 16 MiB), which wait until the caller pulls them. Each of its many
+    /// predicates can repeat a long subject and value. A single statement
+    /// is always given.
+    #[must_use]
+    pub fn with_element_limit(mut self, bytes: NonZeroUsize) -> Self {
+        self.max_element_bytes = bytes;
         self
     }
 

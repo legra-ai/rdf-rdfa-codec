@@ -2,21 +2,29 @@
 
 #![allow(dead_code, reason = "each test binary uses a part")]
 
+pub mod pieces;
+
 use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
 use rdf_rdfa_codec::{
-    ByteLimit, Config, Error, HtmlReader, ReaderBuffers, Xhtml1Reader, XhtmlReader, XmlReader,
+    ByteLimit, Config, DocumentPosition, Error, HtmlReader, ReaderBuffers, Xhtml1Reader,
+    XhtmlReader, XmlReader,
 };
 use rdf_structural_model::Triple;
 use tokio::io::AsyncRead;
 
 /// A document of `name`, with its own base and blank node scope.
 pub fn config(name: &str) -> Config {
+    limited(name, 4 << 20)
+}
+
+/// As [`config`], for a document of at most `bytes`.
+pub fn limited(name: &str, bytes: usize) -> Config {
     let iri = |value: String| Iri::parse_owned(value).unwrap();
     Config::new(
         iri(format!("https://{name}.example/dir/doc")),
-        ByteLimit::new(NonZeroUsize::new(4 << 20).unwrap()),
+        ByteLimit::new(NonZeroUsize::new(bytes).unwrap()),
         NonZeroUsize::new(64).unwrap(),
     )
     .with_blank_node_scope(iri(format!("urn:scope:{name}")))
@@ -43,6 +51,9 @@ pub enum AnyReader<R> {
     Xhtml1(Xhtml1Reader<R>),
 }
 
+/// The statements of a document, and the error that ended it with its place.
+pub type Outcome = (Vec<Triple>, Option<(Error, Option<DocumentPosition>)>);
+
 /// The statements of a document and how reading it ended.
 #[derive(Debug, PartialEq)]
 pub struct Reading {
@@ -66,6 +77,15 @@ impl<R: AsyncRead + Unpin> AnyReader<R> {
             Self::Html(reader) => reader.next().await,
             Self::Xhtml(reader) => reader.next().await,
             Self::Xhtml1(reader) => reader.next().await,
+        }
+    }
+
+    pub fn error_position(&self) -> Option<DocumentPosition> {
+        match self {
+            Self::Xml(reader) => reader.error_position(),
+            Self::Html(reader) => reader.error_position(),
+            Self::Xhtml(reader) => reader.error_position(),
+            Self::Xhtml1(reader) => reader.error_position(),
         }
     }
 
@@ -101,5 +121,28 @@ impl<R: AsyncRead + Unpin> AnyReader<R> {
         Self::read_in(host, source, config, ReaderBuffers::new())
             .await
             .0
+    }
+
+    /// Read a document to its end or first error, and check that the reader
+    /// keeps failing after an error.
+    pub async fn outcome(host: Host, source: R, config: &Config) -> Outcome {
+        let mut reader = Self::with_buffers(host, source, config, ReaderBuffers::new());
+        let mut triples = Vec::new();
+        loop {
+            assert_eq!(reader.error_position(), None);
+            match reader.next().await {
+                Ok(Some(triple)) => triples.push(triple),
+                Ok(None) => {
+                    assert!(matches!(reader.next().await, Ok(None)));
+                    return (triples, None);
+                }
+                Err(error) => {
+                    let position = reader.error_position();
+                    assert!(matches!(reader.next().await, Err(Error::Failed)));
+                    assert_eq!(reader.error_position(), position);
+                    return (triples, Some((error, position)));
+                }
+            }
+        }
     }
 }

@@ -247,7 +247,7 @@ async fn a_failed_reader_yields_no_further_statements() {
     );
     assert!(reader.next().await.unwrap().is_some());
     assert!(reader.next().await.is_err());
-    assert!(reader.next().await.unwrap().is_none());
+    assert!(matches!(reader.next().await, Err(Error::Failed)));
 }
 
 fn assert_send<T: Send>(_: &T) {}

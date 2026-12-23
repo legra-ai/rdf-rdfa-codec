@@ -13,6 +13,8 @@ use std::vec;
 use rdf_structural_model::{Subject, Term, Triple};
 
 use crate::Error;
+use crate::expansion::Expansion;
+use crate::weight::Weight;
 
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const PATTERN: &str = "http://www.w3.org/ns/rdfa#Pattern";
@@ -59,17 +61,17 @@ impl PatternCopier {
         let declares_pattern =
             triple.predicate().as_str() == RDF_TYPE && is_iri(triple.object(), PATTERN);
         if declares_pattern && !self.patterns.contains_key(triple.subject()) {
-            self.budget.charge(subject_bytes(triple.subject()))?;
+            self.budget.charge(triple.subject().weight())?;
             self.order.push(triple.subject().clone());
             self.patterns.insert(triple.subject().clone(), Vec::new());
         }
         if let Some(statements) = self.patterns.get_mut(triple.subject()) {
-            self.budget.charge(triple_bytes(&triple))?;
+            self.budget.charge(triple.weight())?;
             statements.push(triple);
             return Ok(None);
         }
         if copy_target(&triple).is_some() {
-            self.budget.charge(triple_bytes(&triple))?;
+            self.budget.charge(triple.weight())?;
             self.links.push(triple);
             return Ok(None);
         }
@@ -100,7 +102,7 @@ impl PatternCopier {
             patterns: self.patterns,
             referenced,
             links: links.into_iter(),
-            expansion: None,
+            copying: None,
             unreferenced: unreferenced.into_iter(),
             released: Vec::new().into_iter(),
         }
@@ -112,22 +114,23 @@ pub(crate) struct DeferredCopies {
     patterns: HashMap<Subject, Vec<Triple>>,
     referenced: HashSet<Subject>,
     links: vec::IntoIter<Triple>,
-    expansion: Option<Expansion>,
+    copying: Option<Copying>,
     unreferenced: vec::IntoIter<Subject>,
     released: vec::IntoIter<Triple>,
 }
 
 impl DeferredCopies {
-    pub(crate) fn next(&mut self) -> Option<Triple> {
+    /// The next statement, whose bytes count towards `made`.
+    pub(crate) fn next(&mut self, made: &mut Expansion) -> Result<Option<Triple>, Error> {
         loop {
-            if let Some(expansion) = &mut self.expansion {
-                if let Some(triple) = expansion.next(&self.patterns, &self.referenced) {
-                    return Some(triple);
+            if let Some(copying) = &mut self.copying {
+                if let Some(triple) = copying.next(&self.patterns, &self.referenced, made)? {
+                    return Ok(Some(triple));
                 }
-                self.expansion = None;
+                self.copying = None;
             }
             if let Some(triple) = self.released.next() {
-                return Some(triple);
+                return Ok(Some(triple));
             }
             if let Some(pattern) = self.unreferenced.next() {
                 self.released = self
@@ -137,19 +140,21 @@ impl DeferredCopies {
                     .into_iter();
                 continue;
             }
-            let link = self.links.next()?;
+            let Some(link) = self.links.next() else {
+                return Ok(None);
+            };
             match copy_target(&link).filter(|target| self.referenced.contains(target)) {
                 Some(pattern) => {
-                    self.expansion = Some(Expansion::new(link.subject().clone(), pattern));
+                    self.copying = Some(Copying::new(link.subject().clone(), pattern));
                 }
-                None => return Some(link),
+                None => return Ok(Some(link)),
             }
         }
     }
 }
 
 /// The statements one resource copies from a pattern and its own copies.
-struct Expansion {
+struct Copying {
     target: Subject,
     // bounded: patterns reachable from one copy link, all held above.
     queue: Vec<Subject>,
@@ -157,7 +162,7 @@ struct Expansion {
     current: Option<(Subject, usize)>,
 }
 
-impl Expansion {
+impl Copying {
     fn new(target: Subject, pattern: Subject) -> Self {
         Self {
             target,
@@ -171,10 +176,14 @@ impl Expansion {
         &mut self,
         patterns: &HashMap<Subject, Vec<Triple>>,
         referenced: &HashSet<Subject>,
-    ) -> Option<Triple> {
+        made: &mut Expansion,
+    ) -> Result<Option<Triple>, Error> {
         loop {
             let Some((pattern, index)) = &mut self.current else {
-                let pattern = self.queue.pop()?;
+                let Some(pattern) = self.queue.pop() else {
+                    return Ok(None);
+                };
+                made.charge(pattern.weight() + size_of::<Triple>())?;
                 if self.visited.insert(pattern.clone()) {
                     self.current = Some((pattern, 0));
                 }
@@ -185,6 +194,7 @@ impl Expansion {
                 continue;
             };
             *index += 1;
+            made.charge(self.target.weight() + triple.weight() + size_of::<Triple>())?;
             let predicate = triple.predicate().as_str();
             if predicate == RDF_TYPE && is_iri(triple.object(), PATTERN) {
                 continue;
@@ -193,11 +203,11 @@ impl Expansion {
                 self.queue.push(next);
                 continue;
             }
-            return Some(Triple::new(
+            return Ok(Some(Triple::new(
                 self.target.clone(),
                 triple.predicate().clone(),
                 triple.object().clone(),
-            ));
+            )));
         }
     }
 }
@@ -220,22 +230,4 @@ fn as_subject(term: &Term) -> Option<Subject> {
         Term::BlankNode(blank) => Some(Subject::BlankNode(blank.clone())),
         _ => None,
     }
-}
-
-fn subject_bytes(subject: &Subject) -> usize {
-    match subject {
-        Subject::Iri(iri) => iri.as_str().len(),
-        Subject::BlankNode(blank) => blank.label().len() + blank.scope().as_str().len(),
-        Subject::Extension(never) => match *never {},
-    }
-}
-
-fn triple_bytes(triple: &Triple) -> usize {
-    let object = match triple.object() {
-        Term::Iri(iri) => iri.as_str().len(),
-        Term::BlankNode(blank) => blank.label().len() + blank.scope().as_str().len(),
-        Term::Literal(literal) => literal.lexical().len() + 64,
-        _ => 64,
-    };
-    subject_bytes(triple.subject()) + triple.predicate().as_str().len() + object
 }

@@ -13,7 +13,7 @@ impl Attributes {
     /// `xmlns:prefix` attributes with a valid binding declare prefixes, and
     /// `xml:lang` sets the language. Other prefixed attribute names are
     /// ignored.
-    pub(crate) fn of_html(tag: &StartTag) -> Result<Self, Error> {
+    pub(crate) fn of_html(tag: StartTag) -> Result<Self, Error> {
         let host = Host::Html;
         let mut attrs = Self::default();
         attrs.role = ElementRole::of(host, Some(tag.namespace.iri()), &tag.name);
@@ -22,17 +22,17 @@ impl Attributes {
                 .xml_namespaces
                 .push((String::new(), tag.namespace.iri().to_owned()));
         }
-        for attribute in &tag.attributes {
+        for attribute in tag.attributes {
             let name: &str = &attribute.name;
-            let value: &str = &attribute.value;
+            let value = attribute.value;
             match name.split_once(':') {
                 None if name == "xmlns" => {}
-                None => attrs.assign(host, name, value.to_owned())?,
-                Some(("xmlns", prefix)) if Self::is_binding(prefix, value) => {
-                    attrs.bind(Some(prefix), value.to_owned())?;
+                None => attrs.assign(host, name, value)?,
+                Some(("xmlns", prefix)) if Self::is_binding(prefix, &value) => {
+                    attrs.bind(Some(prefix), value)?;
                 }
                 Some(("xml", "lang")) if attrs.language.is_none() => {
-                    attrs.language = Some(value.to_owned());
+                    attrs.language = Some(value);
                 }
                 Some(_) => {}
             }

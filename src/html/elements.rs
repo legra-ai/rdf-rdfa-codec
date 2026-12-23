@@ -1,11 +1,10 @@
 //! The open-element stack, maintained with lightweight HTML rules.
 
-use std::collections::VecDeque;
-
 use html5ever::LocalName;
 use html5ever::tokenizer::Tag;
 
 use super::event::{HtmlAttribute, HtmlEvent, StartTag};
+use super::event_queue::EventQueue;
 use super::names::{ContentModel, ElementNamespace, HtmlName, Scope};
 
 /// One open element.
@@ -34,17 +33,33 @@ impl OpenElement {
 /// after the document element, a `<head>` after the head or body, and a
 /// `<body>` after the body has begun are ignored together with their
 /// attributes.
-#[derive(Default)]
 pub(crate) struct OpenElements {
-    // bounded: open elements; the processor fails past the depth limit.
+    // bounded: capped by the depth limit.
     stack: Vec<OpenElement>,
+    max_depth: usize,
+    /// An element passed the depth limit. Its event makes the processor
+    /// fail, and everything after it is ignored.
+    exceeded: bool,
     head_seen: bool,
     body_begun: bool,
 }
 
 impl OpenElements {
+    pub(crate) const fn new(max_depth: usize) -> Self {
+        Self {
+            stack: Vec::new(),
+            max_depth,
+            exceeded: false,
+            head_seen: false,
+            body_begun: false,
+        }
+    }
+
     /// Handle a start tag and say how its content is tokenized.
-    pub(crate) fn start(&mut self, tag: Tag, out: &mut VecDeque<HtmlEvent>) -> ContentModel {
+    pub(crate) fn start(&mut self, tag: Tag, out: &mut EventQueue) -> ContentModel {
+        if self.exceeded {
+            return ContentModel::Markup;
+        }
         if self.in_foreign_content() && HtmlName(&tag.name).breaks_out_of_foreign_content() {
             while self.stack.last().is_some_and(|top| !top.hosts_html()) {
                 self.pop(out);
@@ -102,7 +117,10 @@ impl OpenElements {
     }
 
     /// Handle an end tag.
-    pub(crate) fn end(&mut self, name: &LocalName, out: &mut VecDeque<HtmlEvent>) {
+    pub(crate) fn end(&mut self, name: &LocalName, out: &mut EventQueue) {
+        if self.exceeded {
+            return;
+        }
         if self.in_foreign_content() {
             let foreign = self
                 .stack
@@ -125,7 +143,10 @@ impl OpenElements {
     }
 
     /// Character data, which implies the document element and body.
-    pub(crate) fn characters(&mut self, text: String, out: &mut VecDeque<HtmlEvent>) {
+    pub(crate) fn characters(&mut self, text: String, out: &mut EventQueue) {
+        if self.exceeded {
+            return;
+        }
         let whitespace = text
             .chars()
             .all(|c| matches!(c, ' ' | '\t' | '\n' | '\x0c' | '\r'));
@@ -147,7 +168,7 @@ impl OpenElements {
     }
 
     /// Close every open element at the end of the document.
-    pub(crate) fn finish(&mut self, out: &mut VecDeque<HtmlEvent>) {
+    pub(crate) fn finish(&mut self, out: &mut EventQueue) {
         while !self.stack.is_empty() {
             self.pop(out);
         }
@@ -171,7 +192,7 @@ impl OpenElements {
         }
     }
 
-    fn imply_end_tags(&mut self, name: &str, out: &mut VecDeque<HtmlEvent>) {
+    fn imply_end_tags(&mut self, name: &str, out: &mut EventQueue) {
         match name {
             "li" => self.close_list_item(&["li"], out),
             "dd" | "dt" => self.close_list_item(&["dd", "dt"], out),
@@ -210,7 +231,7 @@ impl OpenElements {
         }
     }
 
-    fn close_list_item(&mut self, names: &[&str], out: &mut VecDeque<HtmlEvent>) {
+    fn close_list_item(&mut self, names: &[&str], out: &mut EventQueue) {
         for index in (0..self.stack.len()).rev() {
             let element = &self.stack[index];
             if names.iter().any(|name| element.is_html(name)) {
@@ -226,7 +247,7 @@ impl OpenElements {
     }
 
     /// Close the nearest open element named in `names`, if `scope` reaches it.
-    fn close_in_scope(&mut self, names: &[&str], scope: Scope, out: &mut VecDeque<HtmlEvent>) {
+    fn close_in_scope(&mut self, names: &[&str], scope: Scope, out: &mut EventQueue) {
         for index in (0..self.stack.len()).rev() {
             let element = &self.stack[index];
             if names.iter().any(|name| element.is_html(name)) {
@@ -239,7 +260,7 @@ impl OpenElements {
         }
     }
 
-    fn close_current(&mut self, names: &[&str], out: &mut VecDeque<HtmlEvent>) {
+    fn close_current(&mut self, names: &[&str], out: &mut EventQueue) {
         if self
             .stack
             .last()
@@ -249,7 +270,7 @@ impl OpenElements {
         }
     }
 
-    fn close_head(&mut self, out: &mut VecDeque<HtmlEvent>) {
+    fn close_head(&mut self, out: &mut EventQueue) {
         if let Some(index) = self
             .stack
             .iter()
@@ -259,17 +280,18 @@ impl OpenElements {
         }
     }
 
-    fn begin_body(&mut self, out: &mut VecDeque<HtmlEvent>) {
+    fn begin_body(&mut self, out: &mut EventQueue) {
         if !self.body_begun {
             self.body_begun = true;
             out.push_back(HtmlEvent::BodyBegins);
         }
     }
 
-    fn ensure_root(&mut self, out: &mut VecDeque<HtmlEvent>) {
+    fn ensure_root(&mut self, out: &mut EventQueue) {
         if self.stack.is_empty() {
             let name = LocalName::from("html");
             out.push_back(HtmlEvent::Open(StartTag::implied(name.clone(), None)));
+            // bounded: the first element, and the limit is at least one.
             self.stack.push(OpenElement {
                 name,
                 namespace: ElementNamespace::Html,
@@ -277,12 +299,16 @@ impl OpenElements {
         }
     }
 
-    fn push(&mut self, tag: Tag, namespace: ElementNamespace, out: &mut VecDeque<HtmlEvent>) {
+    fn push(&mut self, tag: Tag, namespace: ElementNamespace, out: &mut EventQueue) {
         let parent_namespace = self.stack.last().map(|top| top.namespace);
-        self.stack.push(OpenElement {
-            name: tag.name.clone(),
-            namespace,
-        });
+        if self.stack.len() == self.max_depth {
+            self.exceeded = true;
+        } else {
+            self.stack.push(OpenElement {
+                name: tag.name.clone(),
+                namespace,
+            });
+        }
         out.push_back(HtmlEvent::Open(StartTag {
             name: tag.name,
             namespace,
@@ -291,20 +317,27 @@ impl OpenElements {
                 .attrs
                 .into_iter()
                 .map(|attribute| HtmlAttribute {
-                    name: attribute.name.local.to_string(),
-                    value: attribute.value.to_string(),
+                    name: String::from(&*attribute.name.local),
+                    value: String::from(attribute.value),
                 })
                 .collect(),
         }));
+        if self.exceeded {
+            // Nothing can settle the base any more.
+            out.push_back(HtmlEvent::BodyBegins);
+        }
     }
 
-    fn pop_to(&mut self, index: usize, out: &mut VecDeque<HtmlEvent>) {
+    fn pop_to(&mut self, index: usize, out: &mut EventQueue) {
         while self.stack.len() > index {
             self.pop(out);
         }
     }
 
-    fn pop(&mut self, out: &mut VecDeque<HtmlEvent>) {
+    fn pop(&mut self, out: &mut EventQueue) {
+        if self.exceeded {
+            self.stack.clear();
+        }
         if let Some(element) = self.stack.pop() {
             out.push_back(HtmlEvent::Close(element.name));
         }

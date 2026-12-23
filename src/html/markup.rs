@@ -14,7 +14,7 @@ impl XmlMarkup {
         if !xsd_datatypes::Xml11Name::ncname(&tag.name) {
             return Err(Error::Unsupported("HTML element name has no XML form"));
         }
-        let mut markup = Self(tag.name.to_string());
+        let mut markup = Self(String::from(&*tag.name));
         if tag.parent_namespace != Some(tag.namespace) {
             markup.attribute("xmlns", tag.namespace.iri())?;
         }

@@ -6,7 +6,7 @@ use rdf_structural_model::{BlankNodeId, LanguageTag, Subject};
 
 use crate::attributes::Attributes;
 use crate::curie::{CurieScope, InitialContext};
-use crate::terms::{resolve, tokens, xml_space};
+use crate::terms::{check_declared, resolve, resolve_declared, tokens, xml_space};
 use crate::{Config, Error};
 
 #[derive(Default)]
@@ -19,9 +19,10 @@ pub(crate) struct Frame {
     pub(crate) explicit_subject: bool,
     pub(crate) resource: Option<Subject>,
     pub(crate) language: Option<Option<LanguageTag>>,
-    /// The prefix mappings in scope, held by the document frame and by
-    /// each element that declares prefixes.
-    pub(crate) curie_scope: Option<CurieScope>,
+    /// The prefix mappings this element declares.
+    pub(crate) curie_scope: Option<Box<CurieScope>>,
+    /// The outermost prefix mappings, held by the document frame.
+    pub(crate) initial: Option<InitialContext>,
     pub(crate) xml_namespaces: Vec<(String, String)>,
     pub(crate) pending: Option<PendingLiteral>,
     pub(crate) incomplete: Option<IncompleteRelationships>,
@@ -63,7 +64,7 @@ pub(crate) fn frame_and_property_object(
     let base = attrs
         .base
         .as_deref()
-        .map(|value| resolve(value, inherited_base))
+        .map(|value| resolve_declared(value, inherited_base))
         .transpose()?;
     let active_base = base.as_ref().unwrap_or(inherited_base);
     let mut frame = Frame {
@@ -74,7 +75,7 @@ pub(crate) fn frame_and_property_object(
                 if value.is_empty() {
                     Ok(None)
                 } else {
-                    resolve(value, active_base).map(Some)
+                    resolve_declared(value, active_base).map(Some)
                 }
             })
             .transpose()?,
@@ -106,23 +107,27 @@ pub(crate) fn frame_and_property_object(
                 .next()
                 .ok_or(Error::Syntax("missing RDFa prefix IRI"))?;
             if NameSyntax::Rdfa.accepts_prefix(&label) && !label.is_default() {
+                if declarations.len() == config.max_prefixes.get() {
+                    return Err(Error::PrefixLimit {
+                        limit: config.max_prefixes.get(),
+                    });
+                }
                 let iri = IriRef::parse_owned(iri.to_owned())
                     .map_err(|_| Error::Syntax("invalid RDFa prefix IRI"))?;
                 declarations.push((label, iri));
             }
         }
     }
-    frame.curie_scope = if parents.is_empty() {
-        let base = config
-            .location
-            .clone()
-            .unwrap_or_else(|| active_base.clone());
-        Some(CurieScope::document(initial.clone(), base).declare(declarations))
-    } else if declarations.is_empty() {
-        None
-    } else {
-        Some(CurieScope::innermost(parents.iter().rev()).declare(declarations))
-    };
+    for (_, namespace) in &declarations {
+        check_declared(namespace.as_str())?;
+    }
+    frame.curie_scope = CurieScope::declare(
+        parents.iter().rev(),
+        declarations,
+        config.max_prefixes.get(),
+    )?
+    .map(Box::new);
+    frame.initial = parents.is_empty().then(|| initial.clone());
     if let Some(value) = attrs.about.as_deref() {
         frame.subject = resource(value, active_base, &frame, parents, config)?;
     }
@@ -247,15 +252,14 @@ pub(crate) fn resource(
             .map(|blank| Some(Subject::BlankNode(blank)))
             .map_err(|_| Error::Syntax("invalid blank-node CURIE reference"));
     }
-    let scope = CurieScope::innermost(std::iter::once(frame).chain(parents.iter().rev()));
+    let scopes = std::iter::once(frame).chain(parents.iter().rev());
     if bracketed {
-        let iri = scope
-            .expand(identifier, NameSyntax::RdfaSafeCurie, base)
+        let iri = CurieScope::expand(scopes, identifier, NameSyntax::RdfaSafeCurie, base)
             .ok()
             .flatten();
         return Ok(iri.map(Subject::Iri));
     }
-    match scope.expand(identifier, NameSyntax::Rdfa, base)? {
+    match CurieScope::expand(scopes, identifier, NameSyntax::Rdfa, base)? {
         Some(iri) => Ok(Some(Subject::Iri(iri))),
         None => resolve(identifier, base).map(|iri| Some(Subject::Iri(iri))),
     }

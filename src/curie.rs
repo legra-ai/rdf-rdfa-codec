@@ -1,6 +1,5 @@
-//! RDFa CURIE and safe-CURIE expansion through a scoped [`PrefixMap`].
+//! RDFa CURIE and safe-CURIE expansion through scoped [`PrefixMap`]s.
 
-use std::borrow::Cow;
 use std::sync::Arc;
 
 use iri_namespace::{
@@ -10,6 +9,7 @@ use iri_rfc3987::{Iri, IriRef};
 
 use crate::Error;
 use crate::frame::Frame;
+use crate::terms::resolve;
 
 /// The prefix mappings of the RDFa initial context. Every namespace is
 /// absolute, so expansion through them never needs a base.
@@ -33,88 +33,91 @@ impl InitialContext {
     }
 }
 
-/// The prefix mappings in scope at an element: the inherited mappings
-/// plus the element's own declarations, a later declaration winning.
-#[derive(Clone, Debug)]
+/// The prefix mappings one element declares. They hide those of the
+/// elements around it, and all of them hide the initial context.
+#[derive(Debug)]
 pub(crate) struct CurieScope {
-    // bounded: one entry per prefix label declared in the document.
+    // bounded: capped by the prefix limit over all open elements.
     declared: PrefixMap,
-    /// The outermost mappings, which every declaration hides.
-    initial: InitialContext,
+    /// The declarations of this element and those around it.
+    in_scope: usize,
+}
+
+impl Frame {
+    /// The mappings of this element that bind `prefix`. Those of the
+    /// document frame come last and need no check.
+    fn prefix_map(&self, prefix: &str, syntax: NameSyntax) -> Option<&PrefixMap> {
+        match &self.curie_scope {
+            Some(scope) if scope.declared.get_in(prefix, syntax).is_some() => Some(&scope.declared),
+            _ => self.initial.as_ref().map(|initial| &*initial.0),
+        }
+    }
 }
 
 impl CurieScope {
-    /// The document scope: the RDFa initial context and the base of
-    /// relative declarations.
-    pub(crate) fn document(initial: InitialContext, base: Iri<String>) -> Self {
-        let mut declared = PrefixMap::new(RedeclarationPolicy::Replace);
-        declared.set_base(Some(base));
-        Self { declared, initial }
-    }
-
-    /// The innermost scope among `frames`, ordered innermost first.
-    pub(crate) fn innermost<'f>(mut frames: impl Iterator<Item = &'f Frame>) -> &'f Self {
+    /// The prefix declarations in scope of `frames`, ordered innermost first.
+    fn in_scope<'f>(mut frames: impl Iterator<Item = &'f Frame>) -> usize {
         frames
             .find_map(|frame| frame.curie_scope.as_ref())
-            .expect("the document frame holds the initial context")
+            .map_or(0, |scope| scope.in_scope)
     }
 
-    /// This scope extended with an element's declarations. Labels are
-    /// lower-cased NCNames other than `_`; namespaces may be relative.
-    pub(crate) fn declare(
-        &self,
-        declarations: impl IntoIterator<Item = (PrefixLabel<String>, IriRef<String>)>,
-    ) -> Self {
-        let mut scope = self.clone();
+    /// The scope of an element inside `parents`, ordered innermost first.
+    /// Labels are lower-cased NCNames other than `_`; namespaces may be
+    /// relative. `None` when the element declares nothing.
+    pub(crate) fn declare<'f>(
+        parents: impl Iterator<Item = &'f Frame>,
+        declarations: Vec<(PrefixLabel<String>, IriRef<String>)>,
+        limit: usize,
+    ) -> Result<Option<Self>, Error> {
+        if declarations.is_empty() {
+            return Ok(None);
+        }
+        let outer = Self::in_scope(parents);
+        let mut declared = PrefixMap::new(RedeclarationPolicy::Replace);
         for (label, namespace) in declarations {
-            scope
-                .declared
+            declared
                 .declare(label, namespace)
                 .expect("the Replace policy accepts every declaration");
+            if outer + declared.len() > limit {
+                return Err(Error::PrefixLimit { limit });
+            }
         }
-        scope
+        Ok(Some(Self {
+            in_scope: outer + declared.len(),
+            declared,
+        }))
     }
 
     /// Expand `text` as a CURIE (`NameSyntax::Rdfa`) or a bracketed safe
-    /// CURIE (`NameSyntax::RdfaSafeCurie`), joining relative bindings and
-    /// resolving against `base`. `Ok(None)` when `text` is not a CURIE:
-    /// no colon, an unbound prefix, or a `//` reference.
-    pub(crate) fn expand(
-        &self,
+    /// CURIE (`NameSyntax::RdfaSafeCurie`) through the scopes of `frames`,
+    /// ordered innermost first, up to the initial context in the document
+    /// frame. Relative bindings are joined and resolved against `base`. `Ok(None)` when `text` is not
+    /// a CURIE: no colon, an unbound prefix, or a `//` reference.
+    pub(crate) fn expand<'f>(
+        mut frames: impl Iterator<Item = &'f Frame>,
         text: &str,
         syntax: NameSyntax,
         base: &Iri<String>,
     ) -> Result<Option<Iri<String>>, Error> {
-        let declared = (!self.declared.is_empty())
-            .then(|| self.expand_declared(text, syntax, base))
-            .filter(|result| !matches!(result, Err(ExpansionError::UnknownPrefix { .. })));
-        let expanded =
-            declared.unwrap_or_else(|| self.initial.0.expand_prefixed_name(text, syntax));
-        match expanded {
+        let Some((prefix, _)) = text.trim_start_matches('[').split_once(':') else {
+            return Ok(None);
+        };
+        let Some(map) = frames.find_map(|frame| frame.prefix_map(prefix, syntax)) else {
+            return Ok(None);
+        };
+        match map.expand_prefixed_name(text, syntax) {
             Ok(iri) => Ok(Some(iri)),
             Err(
                 ExpansionError::MissingColon
                 | ExpansionError::UnknownPrefix { .. }
                 | ExpansionError::InvalidLocalName(LocalNameError::AmbiguousWithIri { .. }),
             ) => Ok(None),
+            // The maps have no base, so a relative binding ends here.
+            Err(ExpansionError::InvalidIri { text }) => resolve(&text, base)
+                .map(Some)
+                .map_err(|_| Error::Syntax("invalid CURIE")),
             Err(_) => Err(Error::Syntax("invalid CURIE")),
         }
-    }
-
-    /// Expand `text` through the mappings the document declares.
-    fn expand_declared(
-        &self,
-        text: &str,
-        syntax: NameSyntax,
-        base: &Iri<String>,
-    ) -> Result<Iri<String>, ExpansionError> {
-        let map = if self.declared.base() == Some(base) {
-            Cow::Borrowed(&self.declared)
-        } else {
-            let mut map = self.declared.clone();
-            map.set_base(Some(base.clone()));
-            Cow::Owned(map)
-        };
-        map.expand_prefixed_name(text, syntax)
     }
 }

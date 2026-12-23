@@ -80,7 +80,7 @@ impl Lists {
                 Subject::BlankNode(previous),
                 rdf(REST),
                 Term::BlankNode(cell.clone()),
-            ));
+            ))?;
         } else {
             list.nodes = Some((cell.clone(), cell.clone()));
         }
@@ -109,12 +109,12 @@ impl Lists {
                     Subject::BlankNode(tail),
                     rdf(REST),
                     Term::Iri(rdf(NIL)),
-                ));
+                ))?;
                 Term::BlankNode(head)
             } else {
                 Term::Iri(rdf(NIL))
             };
-            out.push(Triple::new(subject.clone(), predicate, object));
+            out.push(Triple::new(subject.clone(), predicate, object))?;
         }
         Ok(())
     }
@@ -138,7 +138,7 @@ impl Lists {
 }
 
 pub(super) fn first(cell: BlankNodeId, value: Term, out: &mut Outbox) -> Result<(), Error> {
-    out.push(Triple::new(Subject::BlankNode(cell), rdf(FIRST), value));
+    out.push(Triple::new(Subject::BlankNode(cell), rdf(FIRST), value))?;
     Ok(())
 }
 
