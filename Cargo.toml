@@ -13,7 +13,7 @@ include = ["/src", "/tests", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICEN
 
 [dependencies]
 html5ever = "0.40.1"
-iri-namespace = "0.2.26"
+iri-namespace = "0.2.39"
 iri-rfc3987 = "0.3.22"
 memchr = "2"
 memory-budget = { version = "0.1.35", default-features = false }
