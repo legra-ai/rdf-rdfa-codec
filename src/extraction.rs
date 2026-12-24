@@ -1,9 +1,10 @@
 //! The pull loop shared by every reader.
 
-use rdf_structural_model::{DocumentPosition, Triple};
+use rdf_structural_model::{DatatypeOrigin, DocumentPosition, Triple};
 
 use crate::copy::{DeferredCopies, PatternCopier};
 use crate::outbox::Outbox;
+use crate::statement::Statement;
 use crate::{Config, Error};
 
 /// A document read event by event into RDFa statements.
@@ -40,6 +41,8 @@ pub(crate) struct Extraction<E> {
     stage: Stage,
     /// Where reading failed on the document itself.
     failed_at: Option<DocumentPosition>,
+    /// How the literal of the last statement got its datatype.
+    datatype: Option<DatatypeOrigin>,
     /// Set while a step awaits input; still set on entry only when the
     /// future of an earlier pull was dropped before it completed.
     reading: bool,
@@ -59,6 +62,7 @@ impl<E: Events> Extraction<E> {
             copier,
             stage: Stage::Events,
             failed_at: None,
+            datatype: None,
             reading: false,
         }
     }
@@ -73,12 +77,18 @@ impl<E: Events> Extraction<E> {
         self.failed_at
     }
 
+    /// How the literal of the last statement got its datatype.
+    pub(crate) const fn datatype_origin(&self) -> Option<DatatypeOrigin> {
+        self.datatype
+    }
+
     /// The next statement, or `None` once the document has ended.
     pub(crate) async fn next(&mut self) -> Result<Option<Triple>, Error> {
         if std::mem::take(&mut self.reading) && !E::RESUMES {
             self.stage = Stage::Failed;
             return Err(Error::Interrupted);
         }
+        self.datatype = None;
         let result = self.advance().await;
         if let Err(error) = &result {
             self.stage = Stage::Failed;
@@ -86,10 +96,13 @@ impl<E: Events> Extraction<E> {
                 self.failed_at = Some(self.events.position());
             }
         }
-        result
+        Ok(result?.map(|statement| {
+            self.datatype = statement.datatype;
+            statement.triple
+        }))
     }
 
-    async fn advance(&mut self) -> Result<Option<Triple>, Error> {
+    async fn advance(&mut self) -> Result<Option<Statement>, Error> {
         loop {
             match &mut self.stage {
                 Stage::Events => {
@@ -126,7 +139,7 @@ impl<E: Events> Extraction<E> {
     }
 
     /// The next produced statement that is not held back for copying.
-    fn routed(&mut self) -> Result<Option<Triple>, Error> {
+    fn routed(&mut self) -> Result<Option<Statement>, Error> {
         while let Some(triple) = self.out.pop() {
             let triple = match &mut self.copier {
                 Some(copier) => copier.route(triple)?,

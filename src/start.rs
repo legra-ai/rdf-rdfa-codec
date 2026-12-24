@@ -2,7 +2,7 @@
 
 use quick_xml::events::BytesStart;
 use quick_xml::name::{NamespaceResolver, ResolveResult};
-use rdf_structural_model::{Subject, Term, Triple};
+use rdf_structural_model::{DatatypeOrigin, Subject, Term, Triple};
 
 use crate::Error;
 use crate::attributes::Attributes;
@@ -14,7 +14,8 @@ use crate::frame::{
 };
 use crate::outbox::Outbox;
 use crate::processor::Processor;
-use crate::terms::{literal, parse_iri, resource_term, term_or_iri, tokens};
+use crate::statement::{Datatype, Statement};
+use crate::terms::{literal, parse_iri, term_or_iri, tokens};
 use crate::weight::Weight;
 
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
@@ -91,14 +92,18 @@ impl Processor {
                 .filter(|value| !value.is_empty())
                 .map(|value| term_or_iri(value, &self.frames, host))
                 .transpose()?
-                .flatten();
+                .flatten()
+                .map(|iri| Datatype {
+                    iri,
+                    origin: DatatypeOrigin::Written,
+                });
             let xml = datatype
                 .as_ref()
-                .is_some_and(|iri| iri.as_str() == XML_LITERAL);
+                .is_some_and(|datatype| datatype.iri.as_str() == XML_LITERAL);
             match attrs.content {
                 Some(content) if !xml => {
                     let datatype = if attrs.time_datatype {
-                        TimeDatatype::of(&content).map(TimeDatatype::iri)
+                        TimeDatatype::implied(&content)
                     } else {
                         datatype
                     };
@@ -137,7 +142,7 @@ impl Processor {
                     frames,
                     owner,
                     attrs.rel.as_deref(),
-                    &resource_term(resource.clone()),
+                    &resource.clone().into(),
                     &mut self.lists,
                     host,
                     out,
@@ -173,7 +178,7 @@ impl Processor {
                     frames,
                     owner,
                     Some(&properties),
-                    &resource_term(object),
+                    &object.into(),
                     &mut self.lists,
                     host,
                     out,
@@ -185,7 +190,7 @@ impl Processor {
                     frames,
                     owner,
                     Some(&properties),
-                    &Term::Literal(literal),
+                    &literal,
                     &mut self.lists,
                     host,
                     out,
@@ -195,7 +200,7 @@ impl Processor {
         }
         self.complete_parent_relationships(out)?;
         if let (Some(properties), Some(object)) = (property, property_object) {
-            emit_property(&self.frames, &properties, resource_term(object), host, out)?;
+            emit_property(&self.frames, &properties, object.into(), host, out)?;
         }
         if let Some((properties, datatype, content)) = explicit_literal {
             emit_literals(&self.frames, &properties, datatype, content, host, out)?;
@@ -218,11 +223,11 @@ impl Processor {
             .rev()
             .find_map(|frame| frame.base.as_ref())
             .unwrap_or(&self.config.base);
-        out.push(Triple::new(
+        out.push(Statement::resource(Triple::new(
             Subject::Iri(base.clone()),
             parse_iri(USES_VOCABULARY.to_owned())?,
             Term::Iri(vocabulary.clone()),
-        ))?;
+        )))?;
         Ok(())
     }
 
@@ -239,11 +244,11 @@ impl Processor {
             let Some(class) = term_or_iri(class, &self.frames, self.host)? else {
                 continue;
             };
-            out.push(Triple::new(
+            out.push(Statement::resource(Triple::new(
                 subject.clone(),
                 rdf_type.clone(),
                 Term::Iri(class),
-            ))?;
+            )))?;
         }
         Ok(())
     }
@@ -300,7 +305,7 @@ impl Processor {
                 context,
                 parent.list_owner,
                 incomplete.rel.as_deref(),
-                &resource_term(current_subject(frames).clone()),
+                &current_subject(frames).clone().into(),
                 &mut self.lists,
                 self.host,
                 out,

@@ -5,6 +5,7 @@ use rdf_structural_model::{BlankNodeId, Subject, Term, Triple};
 
 use crate::budget::RETAINED_ENTRIES;
 use crate::outbox::Outbox;
+use crate::statement::{Object, Statement};
 use crate::{Config, Error};
 
 const FIRST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
@@ -76,11 +77,11 @@ impl Lists {
         let list = self.entry(owner, predicate)?;
         if let Some((_, tail)) = &mut list.nodes {
             let previous = std::mem::replace(tail, cell.clone());
-            out.push(Triple::new(
+            out.push(Statement::resource(Triple::new(
                 Subject::BlankNode(previous),
                 rdf(REST),
                 Term::BlankNode(cell.clone()),
-            ))?;
+            )))?;
         } else {
             list.nodes = Some((cell.clone(), cell.clone()));
         }
@@ -91,7 +92,7 @@ impl Lists {
         &mut self,
         owner: usize,
         predicate: Iri<String>,
-        value: Term,
+        value: Object,
         out: &mut Outbox,
     ) -> Result<(), Error> {
         let cell = self.reserve(owner, predicate, out)?;
@@ -105,16 +106,20 @@ impl Lists {
         self.entries -= entries.len();
         for (predicate, list) in entries {
             let object = if let Some((head, tail)) = list.nodes {
-                out.push(Triple::new(
+                out.push(Statement::resource(Triple::new(
                     Subject::BlankNode(tail),
                     rdf(REST),
                     Term::Iri(rdf(NIL)),
-                ))?;
+                )))?;
                 Term::BlankNode(head)
             } else {
                 Term::Iri(rdf(NIL))
             };
-            out.push(Triple::new(subject.clone(), predicate, object))?;
+            out.push(Statement::resource(Triple::new(
+                subject.clone(),
+                predicate,
+                object,
+            )))?;
         }
         Ok(())
     }
@@ -137,8 +142,8 @@ impl Lists {
     }
 }
 
-pub(super) fn first(cell: BlankNodeId, value: Term, out: &mut Outbox) -> Result<(), Error> {
-    out.push(Triple::new(Subject::BlankNode(cell), rdf(FIRST), value))?;
+pub(super) fn first(cell: BlankNodeId, value: Object, out: &mut Outbox) -> Result<(), Error> {
+    out.push(value.of(Subject::BlankNode(cell), rdf(FIRST)))?;
     Ok(())
 }
 

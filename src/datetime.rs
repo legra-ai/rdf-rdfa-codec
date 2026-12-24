@@ -1,6 +1,9 @@
 //! Datatypes inferred from the lexical form of an HTML `<time>` value.
 
 use iri_rfc3987::Iri;
+use rdf_structural_model::DatatypeOrigin;
+
+use crate::statement::Datatype;
 
 /// The XML Schema datatype that HTML+RDFa assigns to a `<time>` value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,7 +18,7 @@ pub(crate) enum TimeDatatype {
 
 impl TimeDatatype {
     /// Classify a value, or `None` when it matches no lexical form.
-    pub(crate) fn of(value: &str) -> Option<Self> {
+    fn of(value: &str) -> Option<Self> {
         let value = value.as_bytes();
         if Self::duration(value) {
             return Some(Self::Duration);
@@ -36,7 +39,15 @@ impl TimeDatatype {
         Lexical::new(value).year_only().then_some(Self::GYear)
     }
 
-    pub(crate) fn iri(self) -> Iri<String> {
+    /// The datatype that follows from the form of `value`, if one does.
+    pub(crate) fn implied(value: &str) -> Option<Datatype> {
+        Self::of(value).map(|datatype| Datatype {
+            iri: datatype.iri(),
+            origin: DatatypeOrigin::Implied,
+        })
+    }
+
+    fn iri(self) -> Iri<String> {
         let local = match self {
             Self::Duration => "duration",
             Self::DateTime => "dateTime",

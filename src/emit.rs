@@ -1,21 +1,20 @@
 //! Statement emission for relationships, properties and lists.
 
-use rdf_structural_model::{Subject, Term, Triple};
-
-use iri_rfc3987::Iri;
+use rdf_structural_model::Subject;
 
 use crate::Error;
 use crate::frame::{Frame, current_subject};
 use crate::host::Host;
 use crate::lists::Lists;
 use crate::outbox::Outbox;
-use crate::terms::{literal, resource_term, term_or_iri, tokens};
+use crate::statement::{Datatype, Object};
+use crate::terms::{literal, term_or_iri, tokens};
 
 pub(crate) fn append_list_values(
     frames: &[Frame],
     owner: usize,
     predicates: Option<&str>,
-    object: &Term,
+    object: &Object,
     lists: &mut Lists,
     host: Host,
     out: &mut Outbox,
@@ -42,11 +41,7 @@ pub(crate) fn emit_relationships(
             let Some(predicate) = term_or_iri(predicate, context, host)? else {
                 continue;
             };
-            out.push(Triple::new(
-                source.clone(),
-                predicate,
-                resource_term(target.clone()),
-            ))?;
+            out.push(Object::from(target.clone()).of(source.clone(), predicate))?;
         }
     }
     Ok(())
@@ -55,19 +50,19 @@ pub(crate) fn emit_relationships(
 pub(crate) fn emit_literals(
     frames: &[Frame],
     properties: &str,
-    datatype: Option<Iri<String>>,
+    datatype: Option<Datatype>,
     content: String,
     host: Host,
     out: &mut Outbox,
 ) -> Result<(), Error> {
-    let object = Term::Literal(literal(content, datatype, frames)?);
+    let object = literal(content, datatype, frames)?;
     emit_property(frames, properties, object, host, out)
 }
 
 pub(crate) fn emit_property(
     frames: &[Frame],
     properties: &str,
-    object: Term,
+    object: Object,
     host: Host,
     out: &mut Outbox,
 ) -> Result<(), Error> {
@@ -76,7 +71,7 @@ pub(crate) fn emit_property(
         let Some(predicate) = term_or_iri(predicate, frames, host)? else {
             continue;
         };
-        out.push(Triple::new(subject.clone(), predicate, object.clone()))?;
+        out.push(object.clone().of(subject.clone(), predicate))?;
     }
     Ok(())
 }

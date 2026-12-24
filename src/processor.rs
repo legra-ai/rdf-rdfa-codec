@@ -6,7 +6,6 @@ use rdf_reasoning::{
     RDF_XML_LITERAL_MAX_BYTES, RdfXmlCanonicalError,
     canonicalize_xml10_fragment_with_namespace_context,
 };
-use rdf_structural_model::Term;
 
 use crate::budget::{RETAINED_ENTRIES, RETAINED_TEXT};
 use crate::buffers::ProcessorBuffers;
@@ -137,12 +136,12 @@ impl Processor {
                 }
             };
             let datatype = if pending.time_datatype {
-                TimeDatatype::of(&content).map(TimeDatatype::iri)
+                TimeDatatype::implied(&content)
             } else {
                 pending.datatype
             };
             if let Some(cells) = pending.list_cells {
-                let object = Term::Literal(literal(content, datatype, &self.frames)?);
+                let object = literal(content, datatype, &self.frames)?;
                 for cell in cells {
                     lists::first(cell, object.clone(), out)?;
                 }

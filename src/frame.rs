@@ -6,6 +6,7 @@ use rdf_structural_model::{BlankNodeId, LanguageTag, Subject};
 
 use crate::attributes::Attributes;
 use crate::curie::{CurieScope, InitialContext};
+use crate::statement::Datatype;
 use crate::terms::{check_declared, resolve, resolve_declared, tokens, xml_space};
 use crate::{Config, Error};
 
@@ -38,7 +39,7 @@ pub(crate) struct IncompleteRelationships {
 
 pub(crate) struct PendingLiteral {
     pub(crate) properties: String,
-    pub(crate) datatype: Option<Iri<String>>,
+    pub(crate) datatype: Option<Datatype>,
     pub(crate) time_datatype: bool,
     pub(crate) content: LiteralContent,
     pub(crate) list_cells: Option<Vec<BlankNodeId>>,

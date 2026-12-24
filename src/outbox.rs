@@ -6,6 +6,7 @@ use rdf_structural_model::Triple;
 
 use crate::budget::RETAINED_ENTRIES;
 use crate::expansion::Expansion;
+use crate::statement::Statement;
 use crate::weight::Weight;
 use crate::{Config, Error};
 
@@ -17,7 +18,7 @@ use crate::{Config, Error};
 #[derive(Default)]
 pub(crate) struct Outbox {
     // bounded: the statements of one event, capped by `limit`.
-    statements: VecDeque<Triple>,
+    statements: VecDeque<Statement>,
     /// The bytes of the statements since the outbox was last empty.
     held: usize,
     limit: usize,
@@ -34,8 +35,8 @@ impl Outbox {
         }
     }
 
-    pub(crate) fn push(&mut self, triple: Triple) -> Result<(), Error> {
-        let bytes = triple.weight() + size_of::<Triple>();
+    pub(crate) fn push(&mut self, statement: Statement) -> Result<(), Error> {
+        let bytes = statement.weight() + size_of::<Triple>();
         self.expansion.charge(bytes)?;
         if self.statements.is_empty() {
             self.held = 0;
@@ -43,7 +44,7 @@ impl Outbox {
             return Err(Error::ElementLimit { limit: self.limit });
         }
         self.held = self.held.saturating_add(bytes);
-        self.statements.push_back(triple);
+        self.statements.push_back(statement);
         Ok(())
     }
 
@@ -57,7 +58,7 @@ impl Outbox {
         }
     }
 
-    pub(crate) fn pop(&mut self) -> Option<Triple> {
+    pub(crate) fn pop(&mut self) -> Option<Statement> {
         self.statements.pop_front()
     }
 }

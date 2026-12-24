@@ -50,6 +50,11 @@ while let Some(triple) = reader.next().await? {
 }
 ```
 
+`datatype_origin` tells whether the document wrote the datatype of the last
+statement's literal with a `datatype` attribute, or its syntax implied it. RDF
+counts `"a"` and `"a"^^xsd:string` as one term, so the statement cannot tell. The
+type of a `<time>` value is implied.
+
 The document root can carry `typeof` without `about`. For explicit
 `rel` and `rev` relationships, `typeof` describes the target when
 `about` is absent. An explicit `about` still identifies the typed node. Outside relationships,
