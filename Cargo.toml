@@ -19,7 +19,7 @@ memchr = "2"
 memory-budget = { version = "0.1.35", default-features = false }
 quick-xml = { version = "0.42.0", features = ["async-tokio"] }
 rdf-reasoning = "2.23.13"
-rdf-structural-model = "0.7.37"
+rdf-structural-model = "0.7.39"
 thiserror = "2"
 tokio = { version = "1", features = ["io-util"] }
 

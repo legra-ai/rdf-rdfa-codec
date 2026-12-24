@@ -7,6 +7,7 @@ use rdf_structural_model::{Literal, Subject, Term};
 use crate::curie::CurieScope;
 use crate::frame::Frame;
 use crate::host::Host;
+use crate::statement::{Datatype, Object};
 use crate::{Error, initial_context};
 
 pub(crate) fn resource_term(resource: Subject) -> Term {
@@ -18,20 +19,20 @@ pub(crate) fn resource_term(resource: Subject) -> Term {
 }
 pub(crate) fn literal(
     content: String,
-    datatype: Option<Iri<String>>,
+    datatype: Option<Datatype>,
     frames: &[Frame],
-) -> Result<Literal, Error> {
-    if let Some(iri) = datatype {
-        return Literal::typed(content, iri).map_err(|_| Error::Syntax("invalid literal metadata"));
+) -> Result<Object, Error> {
+    if let Some(datatype) = datatype {
+        return Object::typed(content, datatype);
     }
     let language = frames
         .iter()
         .rev()
         .find_map(|frame| frame.language.as_ref());
-    Ok(match language {
+    Ok(Object::implied(match language {
         Some(Some(tag)) => Literal::language_tagged(content, tag.clone()),
         _ => Literal::string(content),
-    })
+    }))
 }
 
 pub(crate) fn term_or_iri(

@@ -1,6 +1,6 @@
 //! The public HTML+RDFa reader.
 
-use rdf_structural_model::{DocumentPosition, Triple};
+use rdf_structural_model::{DatatypeOrigin, DocumentPosition, Triple};
 use tokio::io::AsyncRead;
 
 use super::events::HtmlEvents;
@@ -52,6 +52,21 @@ impl<R: AsyncRead + Unpin> HtmlReader<R> {
     /// The next statement, or `None` once the document has ended.
     pub async fn next(&mut self) -> Result<Option<Triple>, Error> {
         self.extraction.next().await
+    }
+
+    /// Whether the document wrote the datatype of the literal in the
+    /// statement returned last, or its syntax implied it. `None` without a
+    /// literal.
+    ///
+    /// A `datatype` attribute that names one is [`DatatypeOrigin::Written`],
+    /// also when it names `xsd:string`. [`DatatypeOrigin::Implied`] are a
+    /// literal without the attribute, with or without a language, one with
+    /// `datatype=""`, and a `<time>` value whose form gives the datatype. RDF
+    /// counts a plain literal and one of type `xsd:string` as one term, so
+    /// the statement itself cannot tell. A copy of an `rdfa:Pattern`
+    /// statement has the answer of the original.
+    pub const fn datatype_origin(&self) -> Option<DatatypeOrigin> {
+        self.extraction.datatype_origin()
     }
 
     /// Where the document could not be read further: the byte offset and

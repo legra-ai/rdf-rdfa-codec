@@ -14,6 +14,7 @@ use rdf_structural_model::{Subject, Term, Triple};
 
 use crate::Error;
 use crate::expansion::Expansion;
+use crate::statement::Statement;
 use crate::weight::Weight;
 
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
@@ -40,9 +41,9 @@ impl Budget {
 ///
 /// bounded: the held statements are charged against the pattern budget.
 pub(crate) struct PatternCopier {
-    patterns: HashMap<Subject, Vec<Triple>>,
+    patterns: HashMap<Subject, Vec<Statement>>,
     order: Vec<Subject>,
-    links: Vec<Triple>,
+    links: Vec<Statement>,
     budget: Budget,
 }
 
@@ -57,7 +58,8 @@ impl PatternCopier {
     }
 
     /// Return the statement to emit now, or `None` when it is held back.
-    pub(crate) fn route(&mut self, triple: Triple) -> Result<Option<Triple>, Error> {
+    pub(crate) fn route(&mut self, statement: Statement) -> Result<Option<Statement>, Error> {
+        let triple = &statement.triple;
         let declares_pattern =
             triple.predicate().as_str() == RDF_TYPE && is_iri(triple.object(), PATTERN);
         if declares_pattern && !self.patterns.contains_key(triple.subject()) {
@@ -67,22 +69,22 @@ impl PatternCopier {
         }
         if let Some(statements) = self.patterns.get_mut(triple.subject()) {
             self.budget.charge(triple.weight())?;
-            statements.push(triple);
+            statements.push(statement);
             return Ok(None);
         }
-        if copy_target(&triple).is_some() {
+        if copy_target(triple).is_some() {
             self.budget.charge(triple.weight())?;
-            self.links.push(triple);
+            self.links.push(statement);
             return Ok(None);
         }
-        Ok(Some(triple))
+        Ok(Some(statement))
     }
 
     /// The held statements, released once the document has ended.
     pub(crate) fn finish(mut self) -> DeferredCopies {
         let mut links = Vec::new();
         for link in std::mem::take(&mut self.links) {
-            match self.patterns.get_mut(link.subject()) {
+            match self.patterns.get_mut(link.triple.subject()) {
                 Some(statements) => statements.push(link),
                 None => links.push(link),
             }
@@ -90,7 +92,7 @@ impl PatternCopier {
         let referenced: HashSet<Subject> = links
             .iter()
             .chain(self.patterns.values().flatten())
-            .filter_map(copy_target)
+            .filter_map(|statement| copy_target(&statement.triple))
             .filter(|target| self.patterns.contains_key(target))
             .collect();
         let unreferenced: Vec<Subject> = self
@@ -111,17 +113,17 @@ impl PatternCopier {
 
 /// Unreferenced patterns, then copies, released one statement at a time.
 pub(crate) struct DeferredCopies {
-    patterns: HashMap<Subject, Vec<Triple>>,
+    patterns: HashMap<Subject, Vec<Statement>>,
     referenced: HashSet<Subject>,
-    links: vec::IntoIter<Triple>,
+    links: vec::IntoIter<Statement>,
     copying: Option<Copying>,
     unreferenced: vec::IntoIter<Subject>,
-    released: vec::IntoIter<Triple>,
+    released: vec::IntoIter<Statement>,
 }
 
 impl DeferredCopies {
     /// The next statement, whose bytes count towards `made`.
-    pub(crate) fn next(&mut self, made: &mut Expansion) -> Result<Option<Triple>, Error> {
+    pub(crate) fn next(&mut self, made: &mut Expansion) -> Result<Option<Statement>, Error> {
         loop {
             if let Some(copying) = &mut self.copying {
                 if let Some(triple) = copying.next(&self.patterns, &self.referenced, made)? {
@@ -143,9 +145,9 @@ impl DeferredCopies {
             let Some(link) = self.links.next() else {
                 return Ok(None);
             };
-            match copy_target(&link).filter(|target| self.referenced.contains(target)) {
+            match copy_target(&link.triple).filter(|target| self.referenced.contains(target)) {
                 Some(pattern) => {
-                    self.copying = Some(Copying::new(link.subject().clone(), pattern));
+                    self.copying = Some(Copying::new(link.triple.subject().clone(), pattern));
                 }
                 None => return Ok(Some(link)),
             }
@@ -174,10 +176,10 @@ impl Copying {
 
     fn next(
         &mut self,
-        patterns: &HashMap<Subject, Vec<Triple>>,
+        patterns: &HashMap<Subject, Vec<Statement>>,
         referenced: &HashSet<Subject>,
         made: &mut Expansion,
-    ) -> Result<Option<Triple>, Error> {
+    ) -> Result<Option<Statement>, Error> {
         loop {
             let Some((pattern, index)) = &mut self.current else {
                 let Some(pattern) = self.queue.pop() else {
@@ -189,10 +191,11 @@ impl Copying {
                 }
                 continue;
             };
-            let Some(triple) = patterns.get(pattern).and_then(|all| all.get(*index)) else {
+            let Some(statement) = patterns.get(pattern).and_then(|all| all.get(*index)) else {
                 self.current = None;
                 continue;
             };
+            let triple = &statement.triple;
             *index += 1;
             made.charge(self.target.weight() + triple.weight() + size_of::<Triple>())?;
             let predicate = triple.predicate().as_str();
@@ -203,11 +206,7 @@ impl Copying {
                 self.queue.push(next);
                 continue;
             }
-            return Ok(Some(Triple::new(
-                self.target.clone(),
-                triple.predicate().clone(),
-                triple.object().clone(),
-            )));
+            return Ok(Some(statement.copied_to(self.target.clone())));
         }
     }
 }
