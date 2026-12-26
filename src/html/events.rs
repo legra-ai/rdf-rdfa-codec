@@ -11,6 +11,7 @@ use super::names::ElementNamespace;
 use super::tokens::HtmlTokens;
 use crate::attributes::Attributes;
 use crate::buffers::{ProcessorBuffers, XmlScratch};
+use crate::declared::DeclaredPrefixes;
 use crate::document::based;
 use crate::extraction::Events;
 use crate::host::Host;
@@ -163,6 +164,13 @@ impl<R: AsyncRead + Unpin> HtmlEvents<R> {
 
 impl<R: AsyncRead + Unpin> Events for HtmlEvents<R> {
     const RESUMES: bool = true;
+
+    fn declared(&self) -> Option<&DeclaredPrefixes> {
+        match &self.stage {
+            Stage::Body { processor, .. } => processor.declared.as_ref(),
+            Stage::Head { .. } => None,
+        }
+    }
 
     fn position(&self) -> DocumentPosition {
         self.replayed.unwrap_or_else(|| self.tokens.position())

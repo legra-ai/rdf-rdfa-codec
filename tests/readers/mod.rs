@@ -6,7 +6,8 @@ pub mod pieces;
 
 use std::num::NonZeroUsize;
 
-use iri_rfc3987::Iri;
+use iri_namespace::PrefixLabel;
+use iri_rfc3987::{Iri, IriRef};
 use rdf_rdfa_codec::{
     ByteLimit, Config, DocumentPosition, Error, HtmlReader, JsonLdScripts, ReaderBuffers,
     Xhtml1Reader, XhtmlReader, XmlReader,
@@ -86,6 +87,23 @@ impl<R: AsyncRead + Unpin> AnyReader<R> {
             Self::Html(reader) => reader.json_ld_scripts(),
             Self::Xhtml(reader) => reader.json_ld_scripts(),
             Self::Xhtml1(reader) => reader.json_ld_scripts(),
+        }
+    }
+
+    /// The declared prefixes, as text.
+    pub fn declared_prefixes(&self) -> Vec<(String, String)> {
+        fn text<'a>(
+            prefixes: impl Iterator<Item = (&'a PrefixLabel<String>, &'a IriRef<String>)>,
+        ) -> Vec<(String, String)> {
+            prefixes
+                .map(|(label, namespace)| (label.as_str().into(), namespace.as_str().into()))
+                .collect()
+        }
+        match self {
+            Self::Xml(reader) => text(reader.declared_prefixes()),
+            Self::Html(reader) => text(reader.declared_prefixes()),
+            Self::Xhtml(reader) => text(reader.declared_prefixes()),
+            Self::Xhtml1(reader) => text(reader.declared_prefixes()),
         }
     }
 

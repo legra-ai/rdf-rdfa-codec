@@ -31,6 +31,7 @@ pub struct Config {
     pub(crate) max_list_entries: NonZeroUsize,
     pub(crate) max_prefixes: NonZeroUsize,
     pub(crate) max_element_bytes: NonZeroUsize,
+    pub(crate) declared_prefix_bytes: Option<NonZeroUsize>,
     pub(crate) blank_node_scope: Option<Iri<String>>,
     /// The document location, when a `<base>` element replaced it.
     pub(crate) location: Option<Base>,
@@ -63,6 +64,7 @@ impl Config {
             max_list_entries: NonZeroUsize::new(1024).unwrap(),
             max_prefixes: NonZeroUsize::new(256).unwrap(),
             max_element_bytes: NonZeroUsize::new(16 * 1024 * 1024).unwrap(),
+            declared_prefix_bytes: None,
             blank_node_scope: None,
             location: None,
             memory: MemoryPlan::DEFAULT_PLAN,
@@ -104,6 +106,19 @@ impl Config {
     #[must_use]
     pub fn with_prefix_limit(mut self, declarations: NonZeroUsize) -> Self {
         self.max_prefixes = declarations;
+        self
+    }
+
+    /// Keep the prefixes that the document declares, in at most `bytes`, for
+    /// the `declared_prefixes` method of the readers, such as
+    /// [`HtmlReader::declared_prefixes`]. A document that declares more is
+    /// refused with [`Error::DeclaredPrefixLimit`]. By default none are kept.
+    ///
+    /// [`HtmlReader::declared_prefixes`]: crate::HtmlReader::declared_prefixes
+    /// [`Error::DeclaredPrefixLimit`]: crate::Error::DeclaredPrefixLimit
+    #[must_use]
+    pub fn with_declared_prefixes(mut self, bytes: NonZeroUsize) -> Self {
+        self.declared_prefix_bytes = Some(bytes);
         self
     }
 

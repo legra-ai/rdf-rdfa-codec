@@ -2,11 +2,14 @@
 
 use std::io::Cursor;
 
+use iri_namespace::PrefixLabel;
+use iri_rfc3987::IriRef;
 use rdf_structural_model::{DatatypeOrigin, DocumentPosition, Triple};
 use tokio::io::{AsyncRead, AsyncReadExt, Chain, Take};
 
 use crate::budget::RETAINED_TEXT;
 use crate::copy::PatternCopier;
+use crate::declared::DeclaredPrefixes;
 use crate::document::based;
 use crate::extraction::{Events, Extraction};
 use crate::head::Head;
@@ -127,6 +130,13 @@ impl<R: AsyncRead + Unpin> Events for XhtmlEvents<R> {
         Ok(true)
     }
 
+    fn declared(&self) -> Option<&DeclaredPrefixes> {
+        match &self.phase {
+            Phase::Body(events) => events.declared(),
+            Phase::Head { .. } | Phase::Taken { .. } => None,
+        }
+    }
+
     fn position(&self) -> DocumentPosition {
         match &self.phase {
             Phase::Head { .. } => DocumentPosition::START,
@@ -180,6 +190,22 @@ impl<R: AsyncRead + Unpin> XhtmlReader<R> {
     #[must_use]
     pub const fn json_ld_scripts(&self) -> JsonLdScripts {
         self.extraction.json_ld_scripts()
+    }
+
+    /// The prefixes that the document has declared so far with `prefix` and
+    /// `xmlns:`, in document order, each with the namespace it was bound to
+    /// first.
+    ///
+    /// Labels are in lower case, as RDFa compares them, and a namespace is as
+    /// the document wrote it, so it can be relative. The prefixes of the
+    /// initial context, which RDFa defines for every document, are not
+    /// declared. Nothing is reported unless
+    /// [`Config::with_declared_prefixes`] asked for it, and the list is
+    /// complete once the reader has returned `None`.
+    pub fn declared_prefixes(
+        &self,
+    ) -> impl Iterator<Item = (&PrefixLabel<String>, &IriRef<String>)> {
+        self.extraction.declared_prefixes()
     }
 
     /// Whether the document wrote the datatype of the literal in the
@@ -251,6 +277,22 @@ impl<R: AsyncRead + Unpin> Xhtml1Reader<R> {
     #[must_use]
     pub const fn json_ld_scripts(&self) -> JsonLdScripts {
         self.extraction.json_ld_scripts()
+    }
+
+    /// The prefixes that the document has declared so far with `prefix` and
+    /// `xmlns:`, in document order, each with the namespace it was bound to
+    /// first.
+    ///
+    /// Labels are in lower case, as RDFa compares them, and a namespace is as
+    /// the document wrote it, so it can be relative. The prefixes of the
+    /// initial context, which RDFa defines for every document, are not
+    /// declared. Nothing is reported unless
+    /// [`Config::with_declared_prefixes`] asked for it, and the list is
+    /// complete once the reader has returned `None`.
+    pub fn declared_prefixes(
+        &self,
+    ) -> impl Iterator<Item = (&PrefixLabel<String>, &IriRef<String>)> {
+        self.extraction.declared_prefixes()
     }
 
     /// Whether the document wrote the datatype of the literal in the

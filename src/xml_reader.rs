@@ -1,5 +1,7 @@
 //! The streaming XML event loop shared by XML+RDFa and XHTML+RDFa.
 
+use iri_namespace::PrefixLabel;
+use iri_rfc3987::IriRef;
 use quick_xml::NsReader;
 use quick_xml::events::Event;
 use rdf_structural_model::{DatatypeOrigin, DocumentPosition, Triple};
@@ -7,6 +9,7 @@ use tokio::io::AsyncRead;
 
 use crate::budget::RETAINED_TEXT;
 use crate::buffers::XmlScratch;
+use crate::declared::DeclaredPrefixes;
 use crate::extraction::{Events, Extraction};
 use crate::host::Host;
 use crate::json_ld_scripts::JsonLdScripts;
@@ -69,6 +72,22 @@ impl<R: AsyncRead + Unpin> XmlReader<R> {
     #[must_use]
     pub const fn json_ld_scripts(&self) -> JsonLdScripts {
         self.extraction.json_ld_scripts()
+    }
+
+    /// The prefixes that the document has declared so far with `prefix` and
+    /// `xmlns:`, in document order, each with the namespace it was bound to
+    /// first.
+    ///
+    /// Labels are in lower case, as RDFa compares them, and a namespace is as
+    /// the document wrote it, so it can be relative. The prefixes of the
+    /// initial context, which RDFa defines for every document, are not
+    /// declared. Nothing is reported unless
+    /// [`Config::with_declared_prefixes`] asked for it, and the list is
+    /// complete once the reader has returned `None`.
+    pub fn declared_prefixes(
+        &self,
+    ) -> impl Iterator<Item = (&PrefixLabel<String>, &IriRef<String>)> {
+        self.extraction.declared_prefixes()
     }
 
     /// Whether the document wrote the datatype of the literal in the
@@ -154,6 +173,10 @@ impl<R: AsyncRead + Unpin> XmlEvents<R> {
 
 impl<R: AsyncRead + Unpin> Events for XmlEvents<R> {
     const RESUMES: bool = false;
+
+    fn declared(&self) -> Option<&DeclaredPrefixes> {
+        self.processor.declared.as_ref()
+    }
 
     fn position(&self) -> DocumentPosition {
         self.reader.get_ref().event_position()

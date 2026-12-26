@@ -62,6 +62,11 @@ Many pages also carry JSON-LD in `<script type="application/ld+json">`. The
 readers here read RDFa alone; `json_ld_scripts` counts those scripts and tells
 where the first one is, so a program can say what it did not read.
 
+`declared_prefixes` lists the prefixes that the document declares with `prefix`
+and `xmlns:`, for a program that writes the statements in a syntax with
+prefixes. Ask for it with `Config::with_declared_prefixes`, which also sets how
+many bytes they may take.
+
 `datatype_origin` tells whether the document wrote the datatype of the last
 statement's literal with a `datatype` attribute, or its syntax implied it. RDF
 counts `"a"` and `"a"^^xsd:string` as one term, so the statement cannot tell. The
@@ -292,6 +297,7 @@ document and come on top:
 | Open elements with their prefixes, language and subjects | the nesting limit |
 | Text of open literals and XML literals | the `ByteLimit` and the XML literal limit |
 | Live lists | `with_list_limit`, 1,024 by default |
+| The declared prefixes, when asked for | `with_declared_prefixes` |
 | Statements held back for `rdfa:copy` patterns | the `ByteLimit` |
 | The head of an XHTML document, read ahead for `<base>` | the `ByteLimit` |
 | The prefixes of the initial context | fixed, about 10 KiB |

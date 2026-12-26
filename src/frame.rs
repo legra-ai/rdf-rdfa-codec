@@ -7,6 +7,7 @@ use rdf_structural_model::{BlankNodeId, LanguageTag, Subject};
 use crate::attributes::Attributes;
 use crate::base::Base;
 use crate::curie::{CurieScope, InitialContext};
+use crate::declared::DeclaredPrefixes;
 use crate::resource::Resource;
 use crate::statement::Datatype;
 use crate::terms::{check_declared, tokens, xml_space};
@@ -57,6 +58,7 @@ pub(crate) fn frame_and_property_object(
     attrs: &Attributes,
     config: &Config,
     initial: &InitialContext,
+    declared: Option<&mut DeclaredPrefixes>,
     element_end: u64,
 ) -> Result<(Frame, Option<Resource>), Error> {
     let inherited_base = parents
@@ -123,6 +125,9 @@ pub(crate) fn frame_and_property_object(
     }
     for (_, namespace) in &declarations {
         check_declared(namespace.as_str())?;
+    }
+    if let Some(declared) = declared {
+        declared.record(&declarations)?;
     }
     frame.curie_scope = CurieScope::declare(
         parents.iter().rev(),
