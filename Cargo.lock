@@ -38,9 +38,9 @@ checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
 name = "async-fs-io"
-version = "0.2.21"
+version = "0.2.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8925762ce1081661b85db6f44b95f2bcbb4f04335245118dded2e9f335fa6c88"
+checksum = "040325813a9aed04702b534cb31f871fffcd54718e4f496e29d079ec7772bdde"
 dependencies = [
  "fs2",
  "tempfile",
@@ -113,9 +113,9 @@ dependencies = [
 
 [[package]]
 name = "block-buffer"
-version = "0.12.2"
+version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0f73270c90b44a606fe795a9343b4dcdde2ba004e100a2657480afc6c70dfd7"
+checksum = "43e7eabd7bc4da18c621ff9b7b3c6709f373bc4894616cdc37a72d4cf98b5e88"
 dependencies = [
  "hybrid-array",
 ]
@@ -170,9 +170,9 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "cc"
-version = "1.14.0"
+version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2c83b047f9bcb5587644e37662f4d130495e397921920a78a9f7508bb9f9fc9"
+checksum = "6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915"
 dependencies = [
  "find-msvc-tools",
  "shlex",
@@ -207,7 +207,7 @@ version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -325,7 +325,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -365,9 +365,9 @@ dependencies = [
 
 [[package]]
 name = "datalog-structural-model"
-version = "3.2.50"
+version = "3.2.54"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6ffbc45e065654a26c633df05fd3a53fbb4910ba2a7f9af9a9e58d9df15c459"
+checksum = "b0844da2548f025aac23080f08f83c83d09e30c4dc611089060061cb12ff5d23"
 dependencies = [
  "blake3",
  "rhusky",
@@ -479,7 +479,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -936,9 +936,9 @@ checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 
 [[package]]
 name = "iri-namespace"
-version = "0.2.39"
+version = "0.2.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8cf342b22907a87dcf5f333c9f04eed05b8d9c4d6fac8a4a51ca185913b25209"
+checksum = "73682f717b93ed71c36c956bc442367c46a509de8ddf017a3101f31a788af351"
 dependencies = [
  "borrow-or-share",
  "iri-rfc3987",
@@ -949,9 +949,9 @@ dependencies = [
 
 [[package]]
 name = "iri-rfc3987"
-version = "0.3.24"
+version = "0.3.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "08e2b9233cadcbbddf2080709c37b205aba9be54ab4a20e313b3dd560461ccec"
+checksum = "b743d9db616889619f8b457423e7d5a792d77846e3477c7a3d63fe0d462a78c9"
 dependencies = [
  "borrow-or-share",
  "ref-cast",
@@ -1005,9 +1005,9 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libredox"
@@ -1091,9 +1091,9 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "memory-budget"
-version = "0.1.35"
+version = "0.1.38"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e21b1f8de2ee9fcec15df9bfc44a988f58d34418d79102a07488108d10cc24ee"
+checksum = "ff9b0b7dc15f6b6df24bf08568beb3a40ab62dbff66c46156cb4282f071ce776"
 dependencies = [
  "rhusky",
 ]
@@ -1184,7 +1184,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b505081fd0e3308e8039558559ca5b1b7f4c4e295ca1fcb7e02de95db2a306cb"
 dependencies = [
  "dashmap",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "libc",
  "oxiri 0.2.11",
  "oxrdf",
@@ -1390,7 +1390,7 @@ dependencies = [
  "oxilangtag",
  "oxiri 0.2.11",
  "oxrdf",
- "quick-xml",
+ "quick-xml 0.42.0",
  "thiserror",
 ]
 
@@ -1629,9 +1629,9 @@ checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
 
 [[package]]
 name = "prefixmap"
-version = "0.3.49"
+version = "0.3.50"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "490a29d953eef8134fbf9d48d6d5d3481ae465359c304e9550594bdefea9bd0e"
+checksum = "cd302de9ff14cf21e92d0fc6370b8ac17d179b465f3e29188f45c04ba264e0c8"
 dependencies = [
  "colored",
  "indexmap",
@@ -1710,6 +1710,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "quick-xml"
+version = "0.43.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "quinn"
 version = "0.11.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1762,7 +1771,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1892,7 +1901,7 @@ dependencies = [
  "memory-budget",
  "oxigraph",
  "oxixml-rdfa",
- "quick-xml",
+ "quick-xml 0.42.0",
  "rdf-reasoning",
  "rdf-structural-model",
  "regex",
@@ -1905,13 +1914,13 @@ dependencies = [
 
 [[package]]
 name = "rdf-reasoning"
-version = "2.23.15"
+version = "2.23.31"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1be75295ceb182079fae21e245b6ada205474fff9ca367e4949a7f2e4109cb61"
+checksum = "7bd61ebe98d22e41b6afd5a93b2f5710eaee07c59b3207f309bfc5e08e7701f7"
 dependencies = [
  "datalog-structural-model",
  "iri-rfc3987",
- "quick-xml",
+ "quick-xml 0.43.0",
  "rhusky",
  "serde",
  "serde_json",
@@ -1920,9 +1929,9 @@ dependencies = [
 
 [[package]]
 name = "rdf-structural-model"
-version = "0.7.39"
+version = "0.7.41"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f378c857b7276ef09319c504dcb2094a6eb5acae0babacccc46c0a7554d2c42"
+checksum = "404862b22790fc59487f977c5a1b71b7eb1d9a6c31e5d94ae4caf4a878764c21"
 dependencies = [
  "borrow-or-share",
  "iri-rfc3987",
@@ -2042,9 +2051,9 @@ dependencies = [
 
 [[package]]
 name = "rhusky"
-version = "2.0.21"
+version = "2.0.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "947a27b5865a255f2eda5b24f03acf9d8876280237104c572bd931db12e1bfa5"
+checksum = "c653c9fa581a49f4961b4ecd8762e436e4ccfdbf2494890a2ad9e4d7b3cdf39f"
 dependencies = [
  "async-fs-io",
  "tokio",
@@ -2066,9 +2075,9 @@ dependencies = [
 
 [[package]]
 name = "rudof_config"
-version = "0.3.49"
+version = "0.3.50"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed17695056d6063934a209f58c8e29ec5d669fab543929f4c3f440989653b2e5"
+checksum = "0ae14d26eaacecf47a3cc2eca031a393b7edf187789cac6a989c42cac36c431b"
 dependencies = [
  "dirs",
  "serde",
@@ -2078,9 +2087,9 @@ dependencies = [
 
 [[package]]
 name = "rudof_iri"
-version = "0.3.49"
+version = "0.3.50"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ed91f79c639e93fe01ad358f42457b7f6291f16a9174c1acff01768481ed30f"
+checksum = "8e954b26840e40379e9699ef95239f483a651d8d5924af1c6a98104befe2587c"
 dependencies = [
  "getrandom 0.3.4",
  "indexmap",
@@ -2095,9 +2104,9 @@ dependencies = [
 
 [[package]]
 name = "rudof_rdf"
-version = "0.3.49"
+version = "0.3.50"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "58d999f632a41fdc521e9fc3a8e38f045abe88974b5b5ddbce010813539cd2ee"
+checksum = "633c6f5527cb3ddc008462733f8545856724b5cb2daae77a91bd3e8034541c06"
 dependencies = [
  "colored",
  "const_format",
@@ -2135,9 +2144,9 @@ dependencies = [
 
 [[package]]
 name = "rudof_rdfa"
-version = "0.3.49"
+version = "0.3.50"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4dc7a6354107465d486522c4083d70ad6c34e9b41970135c8a227e6dabc04ad7"
+checksum = "9266ed843b07cfc21120dcab79645b892ca0f967e28cb2d800e019d0835f8ae8"
 dependencies = [
  "prefixmap",
  "regex",
@@ -2149,9 +2158,9 @@ dependencies = [
 
 [[package]]
 name = "rudof_viz"
-version = "0.3.49"
+version = "0.3.50"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15921346d0d969c3c06f8dea6e40d6145e82c5ee556b4f15798b949e9bb4e109"
+checksum = "1c54ec20d69afc43ee44dd3d8cdcd6a33e7698fcc74936c69835253286a26091"
 dependencies = [
  "serde",
  "serde_json",
@@ -2201,7 +2210,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2547,9 +2556,9 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "smallvec"
-version = "1.16.6"
+version = "1.16.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 
 [[package]]
 name = "socket2"
@@ -2570,7 +2579,7 @@ dependencies = [
  "json-event-parser",
  "memchr",
  "oxrdf",
- "quick-xml",
+ "quick-xml 0.42.0",
  "thiserror",
 ]
 
@@ -2757,10 +2766,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2820,19 +2829,18 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tokio"
-version = "1.54.2"
+version = "1.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
+checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
 dependencies = [
  "bytes",
  "libc",
  "mio",
- "parking_lot",
  "pin-project-lite",
  "signal-hook-registry",
  "socket2",
  "tokio-macros",
- "windows-sys 0.61.2",
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -3366,9 +3374,9 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xsd-datatypes"
-version = "0.1.0-alpha.6"
+version = "0.1.0-alpha.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6f42945b54c1a23224427c1bd3d687084eee9a817e61ba490115c355f204218"
+checksum = "b452ce0ef3f100ab527ab95dd6f2d0aeda09baf8d4a17d02c2ef1315d342f9c9"
 dependencies = [
  "num-bigint",
  "rhusky",
