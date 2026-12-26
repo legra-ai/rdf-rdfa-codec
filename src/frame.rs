@@ -5,20 +5,22 @@ use iri_rfc3987::{Iri, IriRef};
 use rdf_structural_model::{BlankNodeId, LanguageTag, Subject};
 
 use crate::attributes::Attributes;
+use crate::base::Base;
 use crate::curie::{CurieScope, InitialContext};
+use crate::resource::Resource;
 use crate::statement::Datatype;
-use crate::terms::{check_declared, resolve, resolve_declared, tokens, xml_space};
+use crate::terms::{check_declared, tokens, xml_space};
 use crate::{Config, Error};
 
 #[derive(Default)]
 pub(crate) struct Frame {
     pub(crate) vocab: Option<Option<Iri<String>>>,
-    pub(crate) base: Option<Iri<String>>,
+    pub(crate) base: Option<Base>,
     /// Base for relative IRIs produced by prefix expansion, when it differs.
-    pub(crate) prefix_base: Option<Iri<String>>,
-    pub(crate) subject: Option<Subject>,
+    pub(crate) prefix_base: Option<Base>,
+    pub(crate) subject: Option<Resource>,
     pub(crate) explicit_subject: bool,
-    pub(crate) resource: Option<Subject>,
+    pub(crate) resource: Option<Resource>,
     pub(crate) language: Option<Option<LanguageTag>>,
     /// The prefix mappings this element declares.
     pub(crate) curie_scope: Option<Box<CurieScope>>,
@@ -56,7 +58,7 @@ pub(crate) fn frame_and_property_object(
     config: &Config,
     initial: &InitialContext,
     element_end: u64,
-) -> Result<(Frame, Option<Subject>), Error> {
+) -> Result<(Frame, Option<Resource>), Error> {
     let inherited_base = parents
         .iter()
         .rev()
@@ -65,7 +67,7 @@ pub(crate) fn frame_and_property_object(
     let base = attrs
         .base
         .as_deref()
-        .map(|value| resolve_declared(value, inherited_base))
+        .map(|value| inherited_base.join(value))
         .transpose()?;
     let active_base = base.as_ref().unwrap_or(inherited_base);
     let mut frame = Frame {
@@ -76,7 +78,7 @@ pub(crate) fn frame_and_property_object(
                 if value.is_empty() {
                     Ok(None)
                 } else {
-                    resolve_declared(value, active_base).map(Some)
+                    active_base.resolve_declared(value).map(Some)
                 }
             })
             .transpose()?,
@@ -134,7 +136,7 @@ pub(crate) fn frame_and_property_object(
     }
     frame.explicit_subject = frame.subject.is_some();
     if !frame.explicit_subject && parents.is_empty() {
-        frame.subject = Some(Subject::Iri(resolve("", active_base)?));
+        frame.subject = Some(Resource::resolve("", active_base)?);
     }
     let related = attrs.rel.is_some() || attrs.rev.is_some();
     let iri_property =
@@ -147,7 +149,7 @@ pub(crate) fn frame_and_property_object(
         if endpoint.is_none()
             && let Some(value) = attrs.href.as_deref().or(attrs.src.as_deref())
         {
-            endpoint = Some(Subject::Iri(resolve(value, active_base)?));
+            endpoint = Some(Resource::resolve(value, active_base)?);
         }
     }
     let mut property_object = None;
@@ -205,7 +207,7 @@ pub(crate) fn frame_and_property_object(
     Ok((frame, property_object))
 }
 
-pub(crate) fn anonymous_resource(config: &Config, element_end: u64) -> Result<Subject, Error> {
+pub(crate) fn anonymous_resource(config: &Config, element_end: u64) -> Result<Resource, Error> {
     let scope = config.blank_node_scope.as_ref().ok_or(Error::Unsupported(
         "anonymous resource requires a document scope",
     ))?;
@@ -213,16 +215,16 @@ pub(crate) fn anonymous_resource(config: &Config, element_end: u64) -> Result<Su
     // CURIE reference, so these labels cannot alias labels declared in the input.
     let blank = BlankNodeId::try_new(scope.clone(), format!("generated {element_end}"))
         .expect("generated labels are nonempty");
-    Ok(Subject::BlankNode(blank))
+    Ok(Resource::Known(Subject::BlankNode(blank)))
 }
 
 pub(crate) fn resource(
     value: &str,
-    base: &Iri<String>,
+    base: &Base,
     frame: &Frame,
     parents: &[Frame],
     config: &Config,
-) -> Result<Option<Subject>, Error> {
+) -> Result<Option<Resource>, Error> {
     let identifier = value.trim_matches(|c: char| c.is_ascii() && xml_space(c as u8));
     let bracketed = identifier.starts_with('[');
     let curie = if bracketed {
@@ -250,23 +252,26 @@ pub(crate) fn resource(
             label
         };
         return BlankNodeId::try_new(scope.clone(), label.to_owned())
-            .map(|blank| Some(Subject::BlankNode(blank)))
+            .map(|blank| Some(Resource::Known(Subject::BlankNode(blank))))
             .map_err(|_| Error::Syntax("invalid blank-node CURIE reference"));
     }
     let scopes = std::iter::once(frame).chain(parents.iter().rev());
-    if bracketed {
-        let iri = CurieScope::expand(scopes, identifier, NameSyntax::RdfaSafeCurie, base)
-            .ok()
-            .flatten();
-        return Ok(iri.map(Subject::Iri));
-    }
-    match CurieScope::expand(scopes, identifier, NameSyntax::Rdfa, base)? {
-        Some(iri) => Ok(Some(Subject::Iri(iri))),
-        None => resolve(identifier, base).map(|iri| Some(Subject::Iri(iri))),
+    let syntax = if bracketed {
+        NameSyntax::RdfaSafeCurie
+    } else {
+        NameSyntax::Rdfa
+    };
+    match CurieScope::expand(scopes, identifier, syntax, base) {
+        Ok(Some(iri)) => Ok(Some(Resource::Known(Subject::Iri(iri)))),
+        // The prefix stands for a relative IRI.
+        Err(Error::RelativeIri { reference }) => Ok(Some(Resource::Relative(reference))),
+        Ok(None) | Err(_) if bracketed => Ok(None),
+        Ok(None) => Resource::resolve(identifier, base).map(Some),
+        Err(error) => Err(error),
     }
 }
 
-pub(crate) fn current_subject(frames: &[Frame]) -> &Subject {
+pub(crate) fn current_subject(frames: &[Frame]) -> &Resource {
     let (current, parents) = frames
         .split_last()
         .expect("a statement belongs to an element");

@@ -1,6 +1,7 @@
 //! Bounded asynchronous pull extraction of RDFa statements from XML and HTML.
 
 mod attributes;
+mod base;
 mod budget;
 mod buffers;
 mod config;
@@ -20,6 +21,7 @@ mod initial_context;
 mod lists;
 mod outbox;
 mod processor;
+mod resource;
 mod start;
 mod statement;
 mod terms;

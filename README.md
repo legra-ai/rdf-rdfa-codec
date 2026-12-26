@@ -50,6 +50,14 @@ while let Some(triple) = reader.next().await? {
 }
 ```
 
+A file does not say where it was published. `Config::without_base` reads such a
+document: absolute IRIs need no base, and the document can set one with
+`xml:base`, or with `<base>` in HTML. A statement that still needs the IRI of a
+relative reference, or of the document itself, fails with `Error::RelativeIri`,
+which holds the reference. A `vocab` always needs a base, because it gives a
+statement about the document. A relative link that no statement uses does not
+matter.
+
 `datatype_origin` tells whether the document wrote the datatype of the last
 statement's literal with a `datatype` attribute, or its syntax implied it. RDF
 counts `"a"` and `"a"^^xsd:string` as one term, so the statement cannot tell. The

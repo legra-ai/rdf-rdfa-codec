@@ -8,8 +8,8 @@ use iri_namespace::{
 use iri_rfc3987::{Iri, IriRef};
 
 use crate::Error;
+use crate::base::Base;
 use crate::frame::Frame;
-use crate::terms::resolve;
 
 /// The prefix mappings of the RDFa initial context. Every namespace is
 /// absolute, so expansion through them never needs a base.
@@ -98,7 +98,7 @@ impl CurieScope {
         mut frames: impl Iterator<Item = &'f Frame>,
         text: &str,
         syntax: NameSyntax,
-        base: &Iri<String>,
+        base: &Base,
     ) -> Result<Option<Iri<String>>, Error> {
         let Some((prefix, _)) = text.trim_start_matches('[').split_once(':') else {
             return Ok(None);
@@ -114,9 +114,11 @@ impl CurieScope {
                 | ExpansionError::InvalidLocalName(LocalNameError::AmbiguousWithIri { .. }),
             ) => Ok(None),
             // The maps have no base, so a relative binding ends here.
-            Err(ExpansionError::InvalidIri { text }) => resolve(&text, base)
-                .map(Some)
-                .map_err(|_| Error::Syntax("invalid CURIE")),
+            Err(ExpansionError::InvalidIri { text }) => match base.resolve(&text) {
+                Ok(iri) => Ok(Some(iri)),
+                Err(error @ Error::RelativeIri { .. }) => Err(error),
+                Err(_) => Err(Error::Syntax("invalid CURIE")),
+            },
             Err(_) => Err(Error::Syntax("invalid CURIE")),
         }
     }

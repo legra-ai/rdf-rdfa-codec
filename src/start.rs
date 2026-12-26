@@ -142,7 +142,7 @@ impl Processor {
                     frames,
                     owner,
                     attrs.rel.as_deref(),
-                    &resource.clone().into(),
+                    || resource.object(),
                     &mut self.lists,
                     host,
                     out,
@@ -178,7 +178,7 @@ impl Processor {
                     frames,
                     owner,
                     Some(&properties),
-                    &object.into(),
+                    || object.object(),
                     &mut self.lists,
                     host,
                     out,
@@ -190,7 +190,7 @@ impl Processor {
                     frames,
                     owner,
                     Some(&properties),
-                    &literal,
+                    || Ok(literal.clone()),
                     &mut self.lists,
                     host,
                     out,
@@ -200,7 +200,7 @@ impl Processor {
         }
         self.complete_parent_relationships(out)?;
         if let (Some(properties), Some(object)) = (property, property_object) {
-            emit_property(&self.frames, &properties, object.into(), host, out)?;
+            emit_property(&self.frames, &properties, || object.object(), host, out)?;
         }
         if let Some((properties, datatype, content)) = explicit_literal {
             emit_literals(&self.frames, &properties, datatype, content, host, out)?;
@@ -224,7 +224,7 @@ impl Processor {
             .find_map(|frame| frame.base.as_ref())
             .unwrap_or(&self.config.base);
         out.push(Statement::resource(Triple::new(
-            Subject::Iri(base.clone()),
+            Subject::Iri(base.iri()?),
             parse_iri(USES_VOCABULARY.to_owned())?,
             Term::Iri(vocabulary.clone()),
         )))?;
@@ -245,7 +245,7 @@ impl Processor {
                 continue;
             };
             out.push(Statement::resource(Triple::new(
-                subject.clone(),
+                subject.subject()?,
                 rdf_type.clone(),
                 Term::Iri(class),
             )))?;
@@ -305,7 +305,7 @@ impl Processor {
                 context,
                 parent.list_owner,
                 incomplete.rel.as_deref(),
-                &current_subject(frames).clone().into(),
+                || current_subject(frames).object(),
                 &mut self.lists,
                 self.host,
                 out,

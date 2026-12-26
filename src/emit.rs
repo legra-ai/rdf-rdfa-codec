@@ -1,12 +1,11 @@
 //! Statement emission for relationships, properties and lists.
 
-use rdf_structural_model::Subject;
-
 use crate::Error;
 use crate::frame::{Frame, current_subject};
 use crate::host::Host;
 use crate::lists::Lists;
 use crate::outbox::Outbox;
+use crate::resource::Resource;
 use crate::statement::{Datatype, Object};
 use crate::terms::{literal, term_or_iri, tokens};
 
@@ -14,14 +13,14 @@ pub(crate) fn append_list_values(
     frames: &[Frame],
     owner: usize,
     predicates: Option<&str>,
-    object: &Object,
+    object: impl Fn() -> Result<Object, Error>,
     lists: &mut Lists,
     host: Host,
     out: &mut Outbox,
 ) -> Result<(), Error> {
     for predicate in predicates.into_iter().flat_map(tokens) {
         if let Some(predicate) = term_or_iri(predicate, frames, host)? {
-            lists.append(owner, predicate, object.clone(), out)?;
+            lists.append(owner, predicate, object()?, out)?;
         }
     }
     Ok(())
@@ -29,8 +28,8 @@ pub(crate) fn append_list_values(
 
 pub(crate) fn emit_relationships(
     context: &[Frame],
-    subject: &Subject,
-    resource: &Subject,
+    subject: &Resource,
+    resource: &Resource,
     rel: Option<&str>,
     rev: Option<&str>,
     host: Host,
@@ -41,7 +40,7 @@ pub(crate) fn emit_relationships(
             let Some(predicate) = term_or_iri(predicate, context, host)? else {
                 continue;
             };
-            out.push(Object::from(target.clone()).of(source.clone(), predicate))?;
+            out.push(target.object()?.of(source.subject()?, predicate))?;
         }
     }
     Ok(())
@@ -56,13 +55,13 @@ pub(crate) fn emit_literals(
     out: &mut Outbox,
 ) -> Result<(), Error> {
     let object = literal(content, datatype, frames)?;
-    emit_property(frames, properties, object, host, out)
+    emit_property(frames, properties, || Ok(object.clone()), host, out)
 }
 
 pub(crate) fn emit_property(
     frames: &[Frame],
     properties: &str,
-    object: Object,
+    object: impl Fn() -> Result<Object, Error>,
     host: Host,
     out: &mut Outbox,
 ) -> Result<(), Error> {
@@ -71,7 +70,7 @@ pub(crate) fn emit_property(
         let Some(predicate) = term_or_iri(predicate, frames, host)? else {
             continue;
         };
-        out.push(object.clone().of(subject.clone(), predicate))?;
+        out.push(object()?.of(subject.subject()?, predicate))?;
     }
     Ok(())
 }

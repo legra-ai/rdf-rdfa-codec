@@ -29,6 +29,15 @@ pub enum Error {
     ElementLimit { limit: usize },
     #[error("the document expands to more than {limit} bytes")]
     ExpansionLimit { limit: u64 },
+    /// A statement needs the IRI of a relative reference where no base is
+    /// known. Give the document's location to
+    /// [`Config::new`](crate::Config::new).
+    #[error("relative IRI <{reference}> without a base")]
+    RelativeIri {
+        /// The reference, with its prefix expanded. It is empty for the
+        /// document itself.
+        reference: Box<str>,
+    },
     #[error("unsupported RDFa construct: {0}")]
     Unsupported(&'static str),
     #[error("invalid XML+RDFa input: {0}")]
