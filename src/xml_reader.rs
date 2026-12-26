@@ -9,6 +9,7 @@ use crate::budget::RETAINED_TEXT;
 use crate::buffers::XmlScratch;
 use crate::extraction::{Events, Extraction};
 use crate::host::Host;
+use crate::json_ld_scripts::JsonLdScripts;
 use crate::outbox::Outbox;
 use crate::processor::Processor;
 use crate::terms::{check_xml, xml_char, xml_space};
@@ -60,6 +61,14 @@ impl<R: AsyncRead + Unpin> XmlReader<R> {
     /// The next statement, or `None` once the document has ended.
     pub async fn next(&mut self) -> Result<Option<Triple>, Error> {
         self.extraction.next().await
+    }
+
+    /// The `<script type="application/ld+json">` elements so far, whose
+    /// content is not read. All of them are counted once the reader has
+    /// returned `None`.
+    #[must_use]
+    pub const fn json_ld_scripts(&self) -> JsonLdScripts {
+        self.extraction.json_ld_scripts()
     }
 
     /// Whether the document wrote the datatype of the literal in the

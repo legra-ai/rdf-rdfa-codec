@@ -11,6 +11,7 @@ use quick_xml::name::{NamespaceResolver, PrefixDeclaration, ResolveResult};
 
 use crate::Error;
 use crate::host::Host;
+use crate::json_ld_scripts::JsonLdScripts;
 use crate::terms::{check_xml, tokens};
 
 pub(crate) const XML: &str = "http://www.w3.org/XML/1998/namespace";
@@ -23,12 +24,19 @@ pub(crate) enum ElementRole {
     Head,
     Body,
     Time,
+    Script,
     #[default]
     Other,
 }
 
 impl ElementRole {
     pub(crate) fn of(host: Host, namespace: Option<&str>, local: &str) -> Self {
+        // An XHTML script keeps its meaning in any XML document.
+        if local == "script"
+            && namespace.map_or(host.is_html_family(), |namespace| namespace == XHTML)
+        {
+            return Self::Script;
+        }
         if !host.is_html_family() || namespace.is_some_and(|namespace| namespace != XHTML) {
             return Self::Other;
         }
@@ -65,6 +73,8 @@ pub(crate) struct Attributes {
     pub(crate) namespaces: Vec<(PrefixLabel<String>, IriRef<String>)>,
     pub(crate) xml_namespaces: Vec<(String, String)>,
     pub(crate) inlist: bool,
+    /// The `type` attribute names the media type of JSON-LD.
+    json_ld_type: bool,
 }
 
 impl Attributes {
@@ -164,6 +174,10 @@ impl Attributes {
                 self.inlist = true;
                 return Ok(());
             }
+            "type" => {
+                self.json_ld_type = JsonLdScripts::is_media_type(&value);
+                return Ok(());
+            }
             "resource" => &mut self.resource,
             "href" => &mut self.href,
             "src" => &mut self.src,
@@ -175,6 +189,11 @@ impl Attributes {
             return Err(Error::Syntax("duplicate RDFa attribute"));
         }
         Ok(())
+    }
+
+    /// Whether the element is a script that holds JSON-LD.
+    pub(crate) fn is_json_ld_script(&self) -> bool {
+        self.role == ElementRole::Script && self.json_ld_type
     }
 
     /// Apply the HTML+RDFa and XHTML+RDFa extensions to RDFa Core.

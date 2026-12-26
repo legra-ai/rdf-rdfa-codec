@@ -67,6 +67,7 @@ impl Processor {
         position: u64,
         out: &mut Outbox,
     ) -> Result<(), Error> {
+        out.json_ld_script = attrs.is_json_ld_script();
         let host = self.host;
         let (mut frame, property_object) =
             frame_and_property_object(&self.frames, &attrs, &self.config, &self.initial, position)?;

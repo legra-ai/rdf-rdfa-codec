@@ -58,6 +58,10 @@ which holds the reference. A `vocab` always needs a base, because it gives a
 statement about the document. A relative link that no statement uses does not
 matter.
 
+Many pages also carry JSON-LD in `<script type="application/ld+json">`. The
+readers here read RDFa alone; `json_ld_scripts` counts those scripts and tells
+where the first one is, so a program can say what it did not read.
+
 `datatype_origin` tells whether the document wrote the datatype of the last
 statement's literal with a `datatype` attribute, or its syntax implied it. RDF
 counts `"a"` and `"a"^^xsd:string` as one term, so the statement cannot tell. The

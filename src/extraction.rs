@@ -3,6 +3,7 @@
 use rdf_structural_model::{DatatypeOrigin, DocumentPosition, Triple};
 
 use crate::copy::{DeferredCopies, PatternCopier};
+use crate::json_ld_scripts::JsonLdScripts;
 use crate::outbox::Outbox;
 use crate::statement::Statement;
 use crate::{Config, Error};
@@ -43,6 +44,8 @@ pub(crate) struct Extraction<E> {
     failed_at: Option<DocumentPosition>,
     /// How the literal of the last statement got its datatype.
     datatype: Option<DatatypeOrigin>,
+    /// The JSON-LD scripts opened so far.
+    scripts: JsonLdScripts,
     /// Set while a step awaits input; still set on entry only when the
     /// future of an earlier pull was dropped before it completed.
     reading: bool,
@@ -63,6 +66,7 @@ impl<E: Events> Extraction<E> {
             stage: Stage::Events,
             failed_at: None,
             datatype: None,
+            scripts: JsonLdScripts::default(),
             reading: false,
         }
     }
@@ -75,6 +79,11 @@ impl<E: Events> Extraction<E> {
     /// Where the document could not be read further.
     pub(crate) const fn error_position(&self) -> Option<DocumentPosition> {
         self.failed_at
+    }
+
+    /// The JSON-LD scripts opened so far.
+    pub(crate) const fn json_ld_scripts(&self) -> JsonLdScripts {
+        self.scripts
     }
 
     /// How the literal of the last statement got its datatype.
@@ -112,6 +121,9 @@ impl<E: Events> Extraction<E> {
                     self.reading = true;
                     let more = self.events.step(&mut self.out).await;
                     self.reading = false;
+                    if std::mem::take(&mut self.out.json_ld_script) {
+                        self.scripts.add(self.events.position());
+                    }
                     if !more? {
                         self.stage = Stage::Ending;
                     }
