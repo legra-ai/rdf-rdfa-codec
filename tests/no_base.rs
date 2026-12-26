@@ -210,3 +210,24 @@ async fn a_base_element_does_not_tell_the_location() {
         assert_eq!(reference, "rel#p", "{host:?}");
     }
 }
+
+/// A reference without a path takes the path of the base as it is written
+/// (RFC 3986 section 5.2.2).
+#[tokio::test]
+async fn a_base_keeps_its_dot_segments() {
+    let base = "http://e.org/a/../b";
+    let config = Config::new(
+        Iri::parse_owned(base.to_owned()).unwrap(),
+        ByteLimit::new(NonZeroUsize::new(1 << 20).unwrap()),
+        NonZeroUsize::new(64).unwrap(),
+    );
+    let document = page(
+        "",
+        "<p about=\"\" property=\"schema:url\" resource=\"#f\"></p>",
+    );
+    for host in Host::ALL {
+        let (subject, _, object) =
+            only(AnyReader::outcome(host, document.as_bytes(), &config).await);
+        assert_eq!([subject, object], [base.to_owned(), format!("{base}#f")]);
+    }
+}
