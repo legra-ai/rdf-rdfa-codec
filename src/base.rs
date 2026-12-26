@@ -13,10 +13,6 @@ pub(crate) enum Base {
 }
 
 impl Base {
-    /// Stands in for an unknown base: an IRI with a scheme resolves to the
-    /// same IRI against every base.
-    const ANY: &str = "http://any.invalid/";
-
     /// The base itself, which a statement about the document needs.
     pub(crate) fn iri(&self) -> Result<Iri<String>, Error> {
         match self {
@@ -25,22 +21,23 @@ impl Base {
         }
     }
 
-    /// The IRI that `reference` stands for.
+    /// The IRI that `reference` stands for. An absolute IRI is kept as it is
+    /// written, dot segments included: RDF compares IRIs by their characters,
+    /// so another spelling would be another node.
     pub(crate) fn resolve(&self, reference: &str) -> Result<Iri<String>, Error> {
-        let parsed =
+        if let Ok(absolute) = Iri::parse(reference) {
+            return Ok(absolute.to_owned());
+        }
+        let relative =
             IriRef::parse(reference).map_err(|_| Error::Syntax("invalid IRI reference"))?;
-        let resolved = match self {
-            Self::Known(base) => parsed.resolve_against(base),
-            Self::Unknown if parsed.has_scheme() => {
-                parsed.resolve_against(&Iri::parse(Self::ANY).expect("the stand-in is an IRI"))
-            }
-            Self::Unknown => {
-                return Err(Error::RelativeIri {
-                    reference: reference.into(),
-                });
-            }
+        let Self::Known(base) = self else {
+            return Err(Error::RelativeIri {
+                reference: reference.into(),
+            });
         };
-        resolved.map_err(|_| Error::Syntax("invalid relative IRI"))
+        relative
+            .resolve_against(base)
+            .map_err(|_| Error::Syntax("invalid relative IRI"))
     }
 
     /// As [`Self::resolve`], for an IRI that the document declares for later

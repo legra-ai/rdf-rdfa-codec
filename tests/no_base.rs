@@ -61,7 +61,7 @@ fn refused(outcome: Outcome) -> (String, u64) {
 }
 
 #[tokio::test]
-async fn absolute_iris_need_no_base() {
+async fn absolute_iris_need_no_base_and_stay_as_written() {
     for host in Host::ALL {
         let document = page(
             "",
@@ -69,9 +69,29 @@ async fn absolute_iris_need_no_base() {
              resource=\"HTTP://b.example/./c\"></p>",
         );
         let (subject, predicate, object) = only(read(host, &document).await);
-        assert!(subject.contains("http://a.example/b"), "{host:?} {subject}");
+        assert_eq!(subject, "http://a.example/x/../b", "{host:?}");
         assert_eq!(predicate, "http://schema.org/url");
-        assert!(object.contains("://b.example/c"), "{host:?} {object}");
+        assert_eq!(object, "HTTP://b.example/./c", "{host:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_base_and_a_namespace_stay_as_written() {
+    for host in Host::ALL {
+        let document = page(
+            "",
+            "<p prefix=\"d: http://a.example/x/../n#\" about=\"d:s\" property=\"d:p\" \
+             resource=\"http://a.example/x/..\"></p>",
+        );
+        assert_eq!(
+            only(read(host, &document).await),
+            (
+                "http://a.example/x/../n#s".to_owned(),
+                "http://a.example/x/../n#p".to_owned(),
+                "http://a.example/x/..".to_owned()
+            ),
+            "{host:?}"
+        );
     }
 }
 
