@@ -1,8 +1,11 @@
 //! The pull loop shared by every reader.
 
+use iri_namespace::PrefixLabel;
+use iri_rfc3987::IriRef;
 use rdf_structural_model::{DatatypeOrigin, DocumentPosition, Triple};
 
 use crate::copy::{DeferredCopies, PatternCopier};
+use crate::declared::DeclaredPrefixes;
 use crate::json_ld_scripts::JsonLdScripts;
 use crate::outbox::Outbox;
 use crate::statement::Statement;
@@ -15,6 +18,9 @@ pub(crate) trait Events {
 
     /// Process one parser event into `out`. Returns false at the document end.
     async fn step(&mut self, out: &mut Outbox) -> Result<bool, Error>;
+
+    /// The prefixes that the document declared so far, if they are kept.
+    fn declared(&self) -> Option<&DeclaredPrefixes>;
 
     /// Where the event of the last step starts.
     fn position(&self) -> DocumentPosition;
@@ -74,6 +80,16 @@ impl<E: Events> Extraction<E> {
     /// The document's events and the emptied outbox.
     pub(crate) fn into_parts(self) -> (E, Outbox) {
         (self.events, self.out.emptied())
+    }
+
+    /// The prefixes that the document declared so far.
+    pub(crate) fn declared_prefixes(
+        &self,
+    ) -> impl Iterator<Item = (&PrefixLabel<String>, &IriRef<String>)> {
+        self.events
+            .declared()
+            .into_iter()
+            .flat_map(DeclaredPrefixes::iter)
     }
 
     /// Where the document could not be read further.

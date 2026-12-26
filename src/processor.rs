@@ -11,6 +11,7 @@ use crate::budget::{RETAINED_ENTRIES, RETAINED_TEXT};
 use crate::buffers::ProcessorBuffers;
 use crate::curie::InitialContext;
 use crate::datetime::TimeDatatype;
+use crate::declared::DeclaredPrefixes;
 use crate::emit::emit_literals;
 use crate::expansion::Expansion;
 use crate::frame::{Frame, LiteralContent, current_subject};
@@ -31,6 +32,8 @@ pub(crate) struct Processor {
     pub(crate) initial: InitialContext,
     pub(crate) frames: Vec<Frame>,
     pub(crate) lists: Lists,
+    /// Present if the caller asked for them.
+    pub(crate) declared: Option<DeclaredPrefixes>,
     // bounded: text of open literal properties, capped by the byte limit.
     pub(crate) text: String,
     pub(crate) pending_literals: usize,
@@ -44,6 +47,7 @@ impl Processor {
     pub(crate) fn new(config: Config, host: Host, buffers: ProcessorBuffers) -> Self {
         Self {
             lists: Lists::new(&config, buffers.lists),
+            declared: config.declared_prefix_bytes.map(DeclaredPrefixes::new),
             config,
             host,
             initial: buffers.initial.unwrap_or_else(initial_context::prefixes),

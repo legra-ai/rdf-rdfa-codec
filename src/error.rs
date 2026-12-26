@@ -21,6 +21,10 @@ pub enum Error {
     AttributeLimit { limit: usize },
     #[error("prefix declarations in scope exceed the budget of {limit}")]
     PrefixLimit { limit: usize },
+    /// [`Config::with_declared_prefixes`](crate::Config::with_declared_prefixes)
+    /// sets the budget.
+    #[error("the kept prefix declarations exceed the {limit}-byte budget")]
+    DeclaredPrefixLimit { limit: usize },
     #[error("a base, vocabulary or prefix IRI exceeds the {limit}-byte budget")]
     DeclaredIriLimit { limit: usize },
     #[error("the content before the body exceeds the {limit}-event budget")]

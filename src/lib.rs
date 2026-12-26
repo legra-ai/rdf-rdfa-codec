@@ -8,6 +8,7 @@ mod config;
 mod copy;
 mod curie;
 mod datetime;
+mod declared;
 mod document;
 mod emit;
 mod error;
