@@ -5,6 +5,7 @@ use rdf_structural_model::{BlankNodeId, Subject, Term, Triple};
 
 use crate::budget::RETAINED_ENTRIES;
 use crate::outbox::Outbox;
+use crate::resource::Resource;
 use crate::statement::{Object, Statement};
 use crate::{Config, Error};
 
@@ -99,7 +100,7 @@ impl Lists {
         first(cell, value, out)
     }
 
-    pub fn close(&mut self, subject: &Subject, out: &mut Outbox) -> Result<(), Error> {
+    pub fn close(&mut self, subject: &Resource, out: &mut Outbox) -> Result<(), Error> {
         let Some(entries) = self.scopes.pop().expect("list scope matches XML element") else {
             return Ok(());
         };
@@ -116,7 +117,7 @@ impl Lists {
                 Term::Iri(rdf(NIL))
             };
             out.push(Statement::resource(Triple::new(
-                subject.clone(),
+                subject.subject()?,
                 predicate,
                 object,
             )))?;

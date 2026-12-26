@@ -5,6 +5,7 @@ use std::num::NonZeroUsize;
 use iri_rfc3987::Iri;
 use memory_budget::reader::{MemoryBudget, MemoryBudgetError};
 
+use crate::base::Base;
 use crate::budget::MemoryPlan;
 
 /// The largest number of input bytes accepted for one document.
@@ -24,7 +25,7 @@ impl ByteLimit {
 /// Base IRI and resource bounds for one document.
 #[derive(Clone, Debug)]
 pub struct Config {
-    pub(crate) base: Iri<String>,
+    pub(crate) base: Base,
     pub(crate) max_bytes: ByteLimit,
     pub(crate) max_depth: NonZeroUsize,
     pub(crate) max_list_entries: NonZeroUsize,
@@ -32,12 +33,29 @@ pub struct Config {
     pub(crate) max_element_bytes: NonZeroUsize,
     pub(crate) blank_node_scope: Option<Iri<String>>,
     /// The document location, when a `<base>` element replaced it.
-    pub(crate) location: Option<Iri<String>>,
+    pub(crate) location: Option<Base>,
     pub(crate) memory: MemoryPlan,
 }
 
 impl Config {
+    /// Read a document whose location is `base`.
     pub const fn new(base: Iri<String>, max_bytes: ByteLimit, max_depth: NonZeroUsize) -> Self {
+        Self::with_base(Base::Known(base), max_bytes, max_depth)
+    }
+
+    /// Read a document whose location is not known. The document can still
+    /// set an absolute base with `xml:base`, or with `<base>` in HTML.
+    ///
+    /// Without one, a statement that needs the IRI of a relative reference,
+    /// or of the document itself, is refused with
+    /// [`Error::RelativeIri`](crate::Error::RelativeIri). An RDFa `vocab`
+    /// gives a statement about the document, so it needs a base too. Relative
+    /// links that no statement uses do not matter.
+    pub const fn without_base(max_bytes: ByteLimit, max_depth: NonZeroUsize) -> Self {
+        Self::with_base(Base::Unknown, max_bytes, max_depth)
+    }
+
+    const fn with_base(base: Base, max_bytes: ByteLimit, max_depth: NonZeroUsize) -> Self {
         Self {
             base,
             max_bytes,
@@ -107,7 +125,7 @@ impl Config {
     }
 
     /// The same bounds for a document with another base and input size.
-    pub(crate) fn rebased(&self, base: Iri<String>, max_bytes: ByteLimit) -> Self {
+    pub(crate) fn rebased(&self, base: Base, max_bytes: ByteLimit) -> Self {
         Self {
             location: Some(self.base.clone()),
             base,

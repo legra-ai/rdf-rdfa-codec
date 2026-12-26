@@ -1,7 +1,7 @@
 //! Term, CURIE, IRI and literal helpers shared by the processing steps.
 
 use iri_namespace::NameSyntax;
-use iri_rfc3987::{Iri, IriRef};
+use iri_rfc3987::Iri;
 use rdf_structural_model::{Literal, Subject, Term};
 
 use crate::curie::CurieScope;
@@ -71,13 +71,6 @@ pub(crate) fn parse_iri(value: String) -> Result<Iri<String>, Error> {
     Iri::parse_owned(value).map_err(|_| Error::Syntax("invalid RDF IRI"))
 }
 
-pub(crate) fn resolve(reference: &str, base: &Iri<String>) -> Result<Iri<String>, Error> {
-    IriRef::parse(reference)
-        .map_err(|_| Error::Syntax("invalid IRI reference"))?
-        .resolve_against(base)
-        .map_err(|_| Error::Syntax("invalid relative IRI"))
-}
-
 /// The most bytes in a base, a vocabulary or a prefix namespace. The IRIs of
 /// all terms inside its element can repeat it.
 const DECLARED_IRI_BYTES: usize = 4096;
@@ -90,14 +83,6 @@ pub(crate) fn check_declared(iri: &str) -> Result<(), Error> {
         });
     }
     Ok(())
-}
-
-/// As [`resolve`], for a base or a vocabulary.
-pub(crate) fn resolve_declared(reference: &str, base: &Iri<String>) -> Result<Iri<String>, Error> {
-    check_declared(reference)?;
-    let iri = resolve(reference, base)?;
-    check_declared(iri.as_str())?;
-    Ok(iri)
 }
 
 pub(crate) fn tokens(text: &str) -> impl Iterator<Item = &str> {
