@@ -14,7 +14,7 @@ include = ["/src", "/tests", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICEN
 [dependencies]
 html5ever = "0.40.1"
 iri-namespace = "0.2.39"
-iri-rfc3987 = "0.3.22"
+iri-rfc3987 = "0.3.30"
 memchr = "2"
 memory-budget = { version = "0.1.35", default-features = false }
 quick-xml = { version = "0.43.0", features = ["async-tokio"] }
