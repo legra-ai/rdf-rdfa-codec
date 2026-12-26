@@ -6,6 +6,7 @@ use tokio::io::AsyncRead;
 use super::events::HtmlEvents;
 use crate::copy::PatternCopier;
 use crate::extraction::Extraction;
+use crate::json_ld_scripts::JsonLdScripts;
 use crate::{Config, Error, ReaderBuffers};
 
 /// Pulls statements from one HTML+RDFa 1.1 document.
@@ -52,6 +53,14 @@ impl<R: AsyncRead + Unpin> HtmlReader<R> {
     /// The next statement, or `None` once the document has ended.
     pub async fn next(&mut self) -> Result<Option<Triple>, Error> {
         self.extraction.next().await
+    }
+
+    /// The `<script type="application/ld+json">` elements so far, whose
+    /// content is not read. All of them are counted once the reader has
+    /// returned `None`.
+    #[must_use]
+    pub const fn json_ld_scripts(&self) -> JsonLdScripts {
+        self.extraction.json_ld_scripts()
     }
 
     /// Whether the document wrote the datatype of the literal in the

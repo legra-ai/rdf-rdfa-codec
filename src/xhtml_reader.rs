@@ -11,6 +11,7 @@ use crate::document::based;
 use crate::extraction::{Events, Extraction};
 use crate::head::Head;
 use crate::host::Host;
+use crate::json_ld_scripts::JsonLdScripts;
 use crate::outbox::Outbox;
 use crate::xml_reader::XmlEvents;
 use crate::{Config, Error, ReaderBuffers};
@@ -173,6 +174,14 @@ impl<R: AsyncRead + Unpin> XhtmlReader<R> {
         self.extraction.next().await
     }
 
+    /// The `<script type="application/ld+json">` elements so far, whose
+    /// content is not read. All of them are counted once the reader has
+    /// returned `None`.
+    #[must_use]
+    pub const fn json_ld_scripts(&self) -> JsonLdScripts {
+        self.extraction.json_ld_scripts()
+    }
+
     /// Whether the document wrote the datatype of the literal in the
     /// statement returned last, or its syntax implied it. `None` without a
     /// literal.
@@ -234,6 +243,14 @@ impl<R: AsyncRead + Unpin> Xhtml1Reader<R> {
     /// The next statement, or `None` once the document has ended.
     pub async fn next(&mut self) -> Result<Option<Triple>, Error> {
         self.extraction.next().await
+    }
+
+    /// The `<script type="application/ld+json">` elements so far, whose
+    /// content is not read. All of them are counted once the reader has
+    /// returned `None`.
+    #[must_use]
+    pub const fn json_ld_scripts(&self) -> JsonLdScripts {
+        self.extraction.json_ld_scripts()
     }
 
     /// Whether the document wrote the datatype of the literal in the

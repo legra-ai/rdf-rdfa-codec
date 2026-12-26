@@ -8,8 +8,8 @@ use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
 use rdf_rdfa_codec::{
-    ByteLimit, Config, DocumentPosition, Error, HtmlReader, ReaderBuffers, Xhtml1Reader,
-    XhtmlReader, XmlReader,
+    ByteLimit, Config, DocumentPosition, Error, HtmlReader, JsonLdScripts, ReaderBuffers,
+    Xhtml1Reader, XhtmlReader, XmlReader,
 };
 use rdf_structural_model::Triple;
 use tokio::io::AsyncRead;
@@ -77,6 +77,15 @@ impl<R: AsyncRead + Unpin> AnyReader<R> {
             Self::Html(reader) => reader.next().await,
             Self::Xhtml(reader) => reader.next().await,
             Self::Xhtml1(reader) => reader.next().await,
+        }
+    }
+
+    pub fn json_ld_scripts(&self) -> JsonLdScripts {
+        match self {
+            Self::Xml(reader) => reader.json_ld_scripts(),
+            Self::Html(reader) => reader.json_ld_scripts(),
+            Self::Xhtml(reader) => reader.json_ld_scripts(),
+            Self::Xhtml1(reader) => reader.json_ld_scripts(),
         }
     }
 

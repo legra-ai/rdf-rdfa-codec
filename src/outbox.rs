@@ -24,6 +24,8 @@ pub(crate) struct Outbox {
     limit: usize,
     /// What the whole document has expanded to.
     pub(crate) expansion: Expansion,
+    /// The event opened a script that holds JSON-LD.
+    pub(crate) json_ld_script: bool,
 }
 
 impl Outbox {
