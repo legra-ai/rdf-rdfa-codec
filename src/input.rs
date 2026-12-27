@@ -43,7 +43,9 @@ pub(crate) struct XmlInput<R> {
     ended: bool,
     /// The most bytes the document may have.
     limit: usize,
-    /// Why the source has no more text.
+    /// What is wrong behind the text of the block.
+    wrong: Option<EncodingError>,
+    /// The same, once the tokenizer has come to it.
     failure: Option<EncodingError>,
 }
 
@@ -68,6 +70,7 @@ impl<R> XmlInput<R> {
             is_decoded: true,
             ended: false,
             limit,
+            wrong: None,
             failure: None,
         }
     }
@@ -173,7 +176,7 @@ impl<R: AsyncRead + Unpin> XmlInput<R> {
     /// Read until there is text to give or the source has ended.
     #[cold]
     fn poll_refill(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        while self.start == self.end && !self.ended && self.failure.is_none() {
+        while self.start == self.end && !self.ended && self.wrong.is_none() {
             if self.end > 0 {
                 self.leave_block();
             }
@@ -182,7 +185,7 @@ impl<R: AsyncRead + Unpin> XmlInput<R> {
                 Ok(()) => {}
                 Err(ReadError::Io(error)) => return Poll::Ready(Err(error)),
                 Err(ReadError::Encoding(error)) => {
-                    self.failure = Some(error);
+                    self.wrong = Some(error);
                     break;
                 }
             }
@@ -192,7 +195,8 @@ impl<R: AsyncRead + Unpin> XmlInput<R> {
             self.check_characters(self.cut + read);
             self.skip_mark();
         }
-        if self.start == self.end && self.failure.is_some() {
+        if self.start == self.end && self.wrong.is_some() {
+            self.failure.clone_from(&self.wrong);
             return Poll::Ready(Err(io::Error::other("undecodable XML input")));
         }
         Poll::Ready(Ok(()))
@@ -209,7 +213,7 @@ impl<R: AsyncRead + Unpin> XmlInput<R> {
         {
             let place = self.after(self.front, &self.block[..self.end]);
             self.cut = 0;
-            self.failure = Some(EncodingError::Malformed {
+            self.wrong = Some(EncodingError::Malformed {
                 encoding: CharacterEncoding::UTF_8,
                 byte_offset: place.byte_offset(),
                 line: place.line(),
