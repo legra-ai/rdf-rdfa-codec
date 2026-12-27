@@ -47,7 +47,7 @@ impl Host {
 /// A reader of any host language.
 pub enum AnyReader<R> {
     Xml(Box<XmlReader<R>>),
-    Html(HtmlReader<R>),
+    Html(Box<HtmlReader<R>>),
     Xhtml(XhtmlReader<R>),
     Xhtml1(Xhtml1Reader<R>),
 }
@@ -56,7 +56,7 @@ impl<'a> AnyReader<&'a [u8]> {
     pub fn from_text(host: Host, text: &'a str, config: &Config) -> Self {
         match host {
             Host::Xml => Self::Xml(Box::new(XmlReader::from_text(text, config))),
-            Host::Html => Self::Html(HtmlReader::from_text(text, config)),
+            Host::Html => Self::Html(Box::new(HtmlReader::from_text(text, config))),
             Host::Xhtml => Self::Xhtml(XhtmlReader::from_text(text, config)),
             Host::Xhtml1 => Self::Xhtml1(Xhtml1Reader::from_text(text, config)),
         }
@@ -77,7 +77,7 @@ impl<R: AsyncRead + Unpin> AnyReader<R> {
     pub fn with_buffers(host: Host, source: R, config: &Config, buffers: ReaderBuffers) -> Self {
         match host {
             Host::Xml => Self::Xml(Box::new(XmlReader::with_buffers(source, config, buffers))),
-            Host::Html => Self::Html(HtmlReader::with_buffers(source, config, buffers)),
+            Host::Html => Self::Html(Box::new(HtmlReader::with_buffers(source, config, buffers))),
             Host::Xhtml => Self::Xhtml(XhtmlReader::with_buffers(source, config, buffers)),
             Host::Xhtml1 => Self::Xhtml1(Xhtml1Reader::with_buffers(source, config, buffers)),
         }
