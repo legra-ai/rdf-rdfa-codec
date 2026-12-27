@@ -3,7 +3,9 @@
 mod readers;
 
 use encoding_rs::Encoding;
-use rdf_rdfa_codec::{Config, DocumentPosition, EncodingError, Error, MemoryBudget};
+use rdf_rdfa_codec::{
+    CharacterEncoding, Config, DocumentPosition, EncodingError, Error, MemoryBudget,
+};
 use rdf_structural_model::Triple;
 use readers::pieces::Pieces;
 use readers::{AnyReader, Host, Outcome, config, limited};
@@ -144,6 +146,49 @@ async fn the_encoding_of_the_caller() {
             }
         }
     }
+}
+
+/// Text that was decoded before the reader gets it still declares the
+/// encoding that it is no longer in.
+#[tokio::test]
+async fn the_declaration_does_not_count_for_decoded_text() {
+    async fn from_text(host: Host, text: &str, config: &Config) -> Vec<Triple> {
+        let mut reader = AnyReader::from_text(host, text, config);
+        let mut triples = Vec::new();
+        while let Some(triple) = reader.next().await.unwrap() {
+            triples.push(triple);
+        }
+        triples
+    }
+    let word = "é中𠀀";
+    let utf8 = document("UTF-8", word, "");
+    let given = config("e").with_encoding("koi8-r".parse().unwrap());
+    let utf8_config = config("e").with_encoding(CharacterEncoding::UTF_8);
+    for host in XML {
+        let expected = triples(host, utf8.as_bytes(), usize::MAX, &config("e")).await;
+        for name in [
+            "ISO-8859-1",
+            "Shift_JIS",
+            "UTF-16",
+            "UTF-16LE",
+            "US-ASCII",
+            "x-unknown",
+        ] {
+            for mark in ["", "\u{FEFF}"] {
+                let text = format!("{mark}{}", document(name, word, ""));
+                for config in [&config("e"), &given] {
+                    let seen = from_text(host, &text, config).await;
+                    assert_eq!(seen, expected, "{host:?} {name}, {mark:?}");
+                }
+                for piece in [1, usize::MAX] {
+                    let seen = triples(host, text.as_bytes(), piece, &utf8_config).await;
+                    assert_eq!(seen, expected, "{host:?} {name}, {mark:?}, {piece}");
+                }
+            }
+        }
+    }
+    let html = "\u{FEFF}<p property='dc:x'>é</p>";
+    assert_eq!(from_text(Host::Html, html, &given).await.len(), 1);
 }
 
 #[tokio::test]

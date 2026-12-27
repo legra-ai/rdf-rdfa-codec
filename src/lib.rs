@@ -23,6 +23,7 @@ mod initial_context;
 mod input;
 mod json_ld_scripts;
 mod lists;
+mod open;
 mod outbox;
 mod processor;
 mod resource;

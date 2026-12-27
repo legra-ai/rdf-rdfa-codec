@@ -43,6 +43,15 @@ pub struct XmlReader<R> {
 }
 
 impl<R: AsyncRead + Unpin> XmlReader<R> {
+    /// Read the bytes of a document as they were stored or sent.
+    ///
+    /// Do not pass the bytes of text that is already decoded: its XML
+    /// declaration still names the old encoding, so the reader decodes it a
+    /// second time and gives wrong characters without an error. With
+    /// `encoding="ISO-8859-1"`, `é` becomes `Ã©`. Use [`Self::from_text`]
+    /// for a `&str`, and for a stream of decoded text
+    /// [`Config::with_encoding`] with
+    /// [`CharacterEncoding::UTF_8`](crate::CharacterEncoding::UTF_8).
     pub fn new(source: R, config: &Config) -> Self {
         Self::with_buffers(source, config, ReaderBuffers::new())
     }

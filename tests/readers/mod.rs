@@ -52,6 +52,17 @@ pub enum AnyReader<R> {
     Xhtml1(Xhtml1Reader<R>),
 }
 
+impl<'a> AnyReader<&'a [u8]> {
+    pub fn from_text(host: Host, text: &'a str, config: &Config) -> Self {
+        match host {
+            Host::Xml => Self::Xml(XmlReader::from_text(text, config)),
+            Host::Html => Self::Html(HtmlReader::from_text(text, config)),
+            Host::Xhtml => Self::Xhtml(XhtmlReader::from_text(text, config)),
+            Host::Xhtml1 => Self::Xhtml1(Xhtml1Reader::from_text(text, config)),
+        }
+    }
+}
+
 /// The statements of a document, and the error that ended it with its place.
 pub type Outcome = (Vec<Triple>, Option<(Error, Option<DocumentPosition>)>);
 

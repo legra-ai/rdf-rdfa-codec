@@ -189,6 +189,14 @@ accumulate across documents.
 
 ## Encodings and document type declarations
 
+> **Text that is already decoded.** `new` takes the bytes of the document as they
+> were stored or sent. For a `String` or `&str`, use `from_text(text, &config)`,
+> which every reader has; for a stream of decoded text, use
+> `config.with_encoding(CharacterEncoding::UTF_8)`. The XML declaration of such
+> text still names the old encoding. `XmlReader::new(text.as_bytes(), &config)`
+> would decode it a second time and give wrong characters without an error: with
+> `encoding="ISO-8859-1"`, `é` becomes `Ã©`.
+
 `XmlReader`, `XhtmlReader` and `Xhtml1Reader` read a document in the encoding
 that its byte order mark tells, or the caller with `Config::with_encoding`, or
 its XML declaration, and else in UTF-8: UTF-8, UTF-16, US-ASCII, ISO-8859,

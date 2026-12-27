@@ -102,6 +102,9 @@ impl Config {
     /// order mark outranks it (RFC 7303, section 3); the encoding that the
     /// XML declaration names is not looked at.
     ///
+    /// Text that was decoded before it came here is in
+    /// [`CharacterEncoding::UTF_8`], whatever its declaration says.
+    ///
     /// This is for the XML and XHTML readers. [`HtmlReader`] reads UTF-8 only,
     /// and refuses a document that is said to be in another encoding with
     /// [`Error::Unsupported`].
