@@ -135,7 +135,8 @@ impl<R: AsyncRead + Unpin> XmlReader<R> {
 pub(crate) struct XmlEvents<R> {
     reader: Reader<XmlInput<R>>,
     namespaces: NamespaceResolver,
-    document_type: Option<DocumentType>,
+    /// In a box, as few documents declare anything.
+    document_type: Option<Box<DocumentType>>,
     processor: Processor,
     limit: usize,
     // bounded: one XML token, capped by the document byte limit.
@@ -315,7 +316,7 @@ impl<R: AsyncRead + Unpin> Events for XmlEvents<R> {
                 }
                 let content = doctype.as_ref();
                 let declared = DocumentType::parse(content, self.standalone, self.limit)?;
-                self.document_type = Some(declared);
+                self.document_type = Some(Box::new(declared));
             }
             Event::Decl(_) | Event::Empty(_) => return Err(Error::Syntax("unexpected XML event")),
             Event::Eof if self.root_seen && processor.is_outside_root() => return Ok(false),
