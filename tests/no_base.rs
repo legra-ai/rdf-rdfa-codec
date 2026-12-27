@@ -231,3 +231,26 @@ async fn a_base_keeps_its_dot_segments() {
         assert_eq!([subject, object], [base.to_owned(), format!("{base}#f")]);
     }
 }
+
+/// What follows the last slash of the base is replaced before dot segments
+/// are removed (RFC 3986 section 5.2.3), so `..` there goes nowhere.
+#[tokio::test]
+async fn a_last_segment_of_dots_in_the_base_is_replaced() {
+    let config = Config::new(
+        Iri::parse_owned("http://e.org/a/b/..".to_owned()).unwrap(),
+        ByteLimit::new(NonZeroUsize::new(1 << 20).unwrap()),
+        NonZeroUsize::new(64).unwrap(),
+    );
+    let document = page(
+        "",
+        "<p about=\"x\" property=\"schema:url\" resource=\"../x\"></p>",
+    );
+    for host in Host::ALL {
+        let (subject, _, object) =
+            only(AnyReader::outcome(host, document.as_bytes(), &config).await);
+        assert_eq!(
+            [subject, object],
+            ["http://e.org/a/b/x", "http://e.org/a/x"]
+        );
+    }
+}
