@@ -58,8 +58,9 @@ impl<R: AsyncRead + Unpin> Head<R> {
     /// first other child of the root element, whichever comes first.
     ///
     /// Malformed input ends the read-ahead without a base; the extraction
-    /// pass that follows reports the error. So does nesting deeper than
-    /// the depth limit. Only a failure of the source is an error here.
+    /// pass that follows reports the error. So do nesting deeper than the
+    /// depth limit and a DOCTYPE that makes the document grow too much. Only
+    /// a failure of the source is an error here.
     ///
     /// It reads through `buffers`, which are left ready for the extraction.
     pub(crate) async fn read(
@@ -88,9 +89,9 @@ impl<R: AsyncRead + Unpin> Head<R> {
                 },
             };
             // The document limit ends the head too.
-            if reader.get_mut().consumed().is_err() {
+            let Ok(consumed) = reader.get_mut().consumed() else {
                 break None;
-            }
+            };
             let is_xhtml = |namespaces: &NamespaceResolver, name| {
                 let (namespace, _) = namespaces.resolve_element(name);
                 matches!(namespace, ResolveResult::Bound(ns) if ns.0 == XHTML)
@@ -125,10 +126,15 @@ impl<R: AsyncRead + Unpin> Head<R> {
                 _ => continue,
             };
             let element = match &mut document_type {
-                Some(declared) => match declared.plain(element) {
-                    Ok(element) => element,
-                    Err(_) => break None,
-                },
+                Some(declared) => {
+                    let Ok(element) = declared.plain(element) else {
+                        break None;
+                    };
+                    if declared.check_growth(consumed).is_err() {
+                        break None;
+                    }
+                    element
+                }
                 None => element,
             };
             if namespaces.push(&element).is_err() {

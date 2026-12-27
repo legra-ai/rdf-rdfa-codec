@@ -2,10 +2,16 @@
 
 mod readers;
 
+use std::cell::Cell;
+use std::io;
+use std::pin::Pin;
+use std::task::{Context, Poll};
+
 use rdf_rdfa_codec::Error;
 use rdf_structural_model::{Term, Triple};
 use readers::pieces::Pieces;
 use readers::{AnyReader, Host, config};
+use tokio::io::{AsyncRead, ReadBuf};
 
 const XHTML: &str = "http://www.w3.org/1999/xhtml";
 
@@ -188,4 +194,64 @@ async fn a_small_document_cannot_become_a_huge_one() {
     let body = "<b/>&a;".repeat(400);
     let error = text(&subset, &body).await.unwrap_err();
     assert!(matches!(error, Error::ExpansionLimit { .. }), "{error:?}");
+}
+
+/// Counts the bytes that are read from a document, at most 1 KiB at a time.
+struct Counted<'a> {
+    pieces: Pieces<'a>,
+    read: &'a Cell<usize>,
+}
+
+impl AsyncRead for Counted<'_> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let before = buffer.filled().len();
+        let poll = Pin::new(&mut self.pieces).poll_read(cx, buffer);
+        self.read
+            .set(self.read.get() + buffer.filled().len() - before);
+        poll
+    }
+}
+
+/// The head is read ahead, and each of its tags is short. All of them together
+/// may not expand to more than the document may.
+#[tokio::test]
+async fn the_head_cannot_become_huge_either() {
+    const TEXT: usize = 1 << 16;
+    const TAGS: usize = 1500;
+    let text = "x".repeat(TEXT);
+    for (subset, tag) in [
+        (format!("<!ENTITY e '{text}'>"), "<meta content='&e;'/>"),
+        (
+            format!("<!ATTLIST m c CDATA '{text}'>"),
+            "<m a='12345678901'/>",
+        ),
+    ] {
+        let start = format!("<!DOCTYPE html [{subset}]><html xmlns='{XHTML}'><head>");
+        let tags = tag.repeat(TAGS);
+        let document = format!("{start}{tags}<base href='http://b.org/'/></head></html>");
+        for host in [Host::Xhtml, Host::Xhtml1] {
+            let read = Cell::new(0);
+            let source = Counted {
+                pieces: Pieces::new(document.as_bytes(), 1024),
+                read: &read,
+            };
+            let (_, failure) = AnyReader::outcome(host, source, &config("e")).await;
+            let Some((Error::ExpansionLimit { limit }, Some(at))) = failure else {
+                panic!("{host:?} {tag}: {failure:?}");
+            };
+            // Every tag that was read had to be expanded.
+            let expanded = (read.get() - start.len()) / tag.len() * TEXT;
+            assert!(
+                expanded as u64 <= 2 * limit,
+                "{host:?} {tag}: {expanded} bytes, though {limit} are allowed"
+            );
+            let place = usize::try_from(at.byte_offset()).unwrap();
+            assert_eq!((place - start.len()) % tag.len(), 0, "{host:?} {tag}");
+            assert!(place < read.get(), "{host:?} {tag}");
+        }
+    }
 }
