@@ -46,8 +46,10 @@ impl AsyncRead for &mut Stalling<'_> {
     }
 }
 
+/// It names its encoding: an HTML page that does not has to wait for more.
 const START: &str = concat!(
-    r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head>"#,
+    r#"<html xmlns="http://www.w3.org/1999/xhtml">"#,
+    r#"<head><meta charset="utf-8"/><title>t</title></head>"#,
     r#"<body><p about="urn:s" property="dc:title" content="a"></p>"#,
 );
 const NEXT: &str = r#"<p about="urn:s" property="dc:title">b</p>"#;

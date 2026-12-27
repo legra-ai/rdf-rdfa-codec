@@ -100,17 +100,16 @@ impl Config {
     /// Read the document in `encoding`, which the caller knows from outside
     /// it, such as from the `charset` of an HTTP `Content-Type`. Only a byte
     /// order mark outranks it (RFC 7303, section 3); the encoding that the
-    /// XML declaration names is not looked at.
+    /// document names itself is not used.
     ///
     /// Text that was decoded before it came here is in
     /// [`CharacterEncoding::UTF_8`], whatever its declaration says.
     ///
-    /// This is for the XML and XHTML readers. [`HtmlReader`] reads UTF-8 only,
-    /// and refuses a document that is said to be in another encoding with
-    /// [`Error::Unsupported`].
+    /// [`HtmlReader`] gives the name the meaning that it has in HTML, in the
+    /// `Content-Type` too: `ISO-8859-1` and `US-ASCII` are windows-1252
+    /// there, `ISO-8859-9` is windows-1254 and `ISO-8859-11` windows-874.
     ///
     /// [`HtmlReader`]: crate::HtmlReader
-    /// [`Error::Unsupported`]: crate::Error::Unsupported
     #[must_use]
     pub const fn with_encoding(mut self, encoding: CharacterEncoding) -> Self {
         self.encoding = Some(encoding);

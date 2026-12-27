@@ -6,7 +6,7 @@ use xml_input::{DoctypeError, EncodingError};
 /// A terminal input, or extraction failure.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// The characters of an XML document cannot be read.
+    /// The characters of the document cannot be read.
     #[error(transparent)]
     Encoding(#[from] EncodingError),
     #[error("XML parsing failed: {0}")]

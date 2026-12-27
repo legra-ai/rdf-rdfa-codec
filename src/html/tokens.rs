@@ -2,16 +2,17 @@
 
 use html5ever::tokenizer::{Tokenizer, TokenizerOpts};
 use rdf_structural_model::DocumentPosition;
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::AsyncRead;
 
 use super::attribute_count::MAX_ATTRIBUTES;
 use super::event::HtmlEvent;
-use super::input::{Piece, Place};
+use super::input::Place;
 use super::sink::EventSink;
+use super::source::HtmlSource;
 use crate::budget::Window;
 use crate::input::BYTE_ORDER_MARK;
 use crate::{Config, Error};
-use xml_input::CharacterEncoding;
+use xml_input::{CharacterEncoding, EncodingError};
 
 /// The html5ever tokenizer with the buffers it consumes.
 ///
@@ -46,21 +47,15 @@ impl Lexer {
 /// bounded: one input buffer and one decoded piece of it, the tokenizer's
 /// current token, and the events of one tag.
 pub(crate) struct HtmlTokens<R> {
-    source: R,
+    source: HtmlSource<R>,
     lexer: Lexer,
     input: Window,
     /// The undecoded part of `input`.
     unread: std::ops::Range<usize>,
-    /// The bytes the source may still deliver.
-    allowed: usize,
     limit: usize,
     /// Nothing was handed to the tokenizer yet.
     opening: bool,
-    /// The source has more bytes than allowed.
-    exceeded: bool,
     ended: bool,
-    /// Whether the caller did not say that the document is in another encoding.
-    is_utf8: bool,
     /// Where the token of the last event starts.
     place: Place,
 }
@@ -77,20 +72,15 @@ impl<R: AsyncRead + Unpin> HtmlTokens<R> {
         };
         let limit = config.max_bytes.get();
         Self {
-            source,
+            source: HtmlSource::new(source, config.encoding, limit),
             lexer: Lexer {
                 tokenizer: Tokenizer::new(EventSink::new(config.max_depth.get()), options),
             },
             input: Window::new(config.memory, input),
             unread: 0..0,
-            allowed: limit,
             limit,
             opening: true,
-            exceeded: false,
             ended: false,
-            is_utf8: config
-                .encoding
-                .is_none_or(|encoding| encoding == CharacterEncoding::UTF_8),
             place: Place::InPiece(0),
         }
     }
@@ -102,12 +92,31 @@ impl<R: AsyncRead + Unpin> HtmlTokens<R> {
 
     /// Where the token of the last event starts, or the one that failed.
     pub(crate) fn position(&self) -> DocumentPosition {
-        self.lexer.sink().position(self.place)
+        self.position_of(self.place)
+    }
+
+    fn position_of(&self, place: Place) -> DocumentPosition {
+        let sink = self.lexer.sink();
+        sink.position(place, |text| self.source.source_len(text))
     }
 
     /// The bytes of the document in complete tokens.
     pub(crate) fn consumed(&self) -> u64 {
-        self.lexer.sink().consumed()
+        if self.source.is_decoded() {
+            self.position_of(self.lexer.sink().start()).byte_offset()
+        } else {
+            self.lexer.sink().consumed()
+        }
+    }
+
+    /// The encoding in which the page is read, once that is known.
+    pub(crate) fn encoding(&self) -> Option<CharacterEncoding> {
+        self.source.encoding()
+    }
+
+    /// The name of the encoding in the page, as far as it was read.
+    pub(crate) fn declared_encoding(&self) -> Option<&str> {
+        self.source.declared()
     }
 
     /// The next element event, or `None` after the last one.
@@ -133,91 +142,106 @@ impl<R: AsyncRead + Unpin> HtmlTokens<R> {
                 self.lexer.feed();
                 continue;
             }
-            if self.next_piece() {
-                continue;
+            if !self.next_piece()? {
+                self.read().await?;
             }
-            if self.exceeded {
-                self.lexer.sink().leave_piece();
-                self.place = self.lexer.sink().start();
-                return Err(if self.lexer.sink().exceeded() {
-                    Error::AttributeLimit {
-                        limit: MAX_ATTRIBUTES,
-                    }
-                } else {
-                    Error::InputLimit { limit: self.limit }
-                });
-            }
-            self.read().await?;
         }
     }
 
     /// Read more input behind the unread part, a split character.
     async fn read(&mut self) -> Result<(), Error> {
-        if !self.is_utf8 {
-            return Err(Error::Unsupported("HTML in another encoding than UTF-8"));
-        }
         let kept = self.unread.len();
         self.input.bytes.copy_within(self.unread.clone(), 0);
         self.unread = 0..kept;
         let room = &mut self.input.sized(kept)[kept..];
         let size = room.len();
-        let count = self.source.read(room).await?;
+        let count = match self.source.read(room).await {
+            Ok(count) => count,
+            Err(error) => return Err(self.after_text(error)),
+        };
         if count == size {
             self.input.filled();
         }
-        if count == 0 {
-            self.end();
-            return Ok(());
-        }
-        self.exceeded = count > self.allowed;
-        let count = count.min(self.allowed);
-        self.allowed -= count;
         self.unread.end += count;
+        if count == 0 {
+            if self.source.is_too_long() {
+                let limit = self.limit;
+                return Err(self.after_text(Error::InputLimit { limit }));
+            }
+            if kept > 0 {
+                return Err(self.malformed());
+            }
+            self.end();
+        }
         Ok(())
     }
 
     /// Hand the tokenizer the next piece of the unread input. Returns false
     /// when that needs more input.
-    ///
-    /// Invalid sequences become U+FFFD, as in HTML decoding.
-    fn next_piece(&mut self) -> bool {
+    fn next_piece(&mut self) -> Result<bool, Error> {
         let bytes = &self.input.bytes[self.unread.clone()];
         let sink = self.lexer.sink();
+        let len = |text: &[u8]| self.source.source_len(text);
         if self.opening && bytes.starts_with(BYTE_ORDER_MARK) {
             self.opening = false;
-            sink.skip(BYTE_ORDER_MARK.len());
+            sink.skip(len(BYTE_ORDER_MARK));
             self.unread.start += BYTE_ORDER_MARK.len();
-            return true;
+            return Ok(true);
         }
         let piece = &bytes[..bytes.len().min(Self::PIECE_BYTES)];
-        let (piece, length) = match std::str::from_utf8(piece) {
-            Ok("") => return false,
-            Ok(text) => (Piece::Text(text), text.len()),
+        let text = match std::str::from_utf8(piece) {
+            Ok("") => return Ok(false),
+            Ok(text) => text,
             Err(error) => match (error.valid_up_to(), error.error_len()) {
-                (0, None) => return false,
-                (0, Some(length)) => (Piece::Replaced(length), length),
-                (valid, _) => {
-                    let text = std::str::from_utf8(&piece[..valid]).expect("validated prefix");
-                    (Piece::Text(text), valid)
-                }
+                (0, None) => return Ok(false),
+                (0, Some(_)) => return Err(self.malformed()),
+                (valid, _) => std::str::from_utf8(&piece[..valid]).expect("validated prefix"),
             },
         };
-        sink.next_piece(&piece);
+        sink.next_piece(text, len);
         self.opening = false;
-        self.unread.start += length;
-        true
+        self.unread.start += text.len();
+        Ok(true)
+    }
+
+    /// The first unread byte is no UTF-8. The source does not check a page
+    /// in UTF-8, and gives no other text that is not.
+    #[cold]
+    fn malformed(&mut self) -> Error {
+        self.leave_piece();
+        let place = self.lexer.sink().front();
+        self.after_text(Error::Encoding(EncodingError::Malformed {
+            encoding: CharacterEncoding::UTF_8,
+            byte_offset: place.byte_offset(),
+            line: place.line(),
+        }))
+    }
+
+    /// The error that ends the document, once the text before it is read: an
+    /// unfinished tag can have too many attributes.
+    #[cold]
+    fn after_text(&mut self, error: Error) -> Error {
+        self.leave_piece();
+        self.place = self.lexer.sink().start();
+        if self.lexer.sink().exceeded() && !matches!(error, Error::Io(_)) {
+            return Error::AttributeLimit {
+                limit: MAX_ATTRIBUTES,
+            };
+        }
+        error
+    }
+
+    fn leave_piece(&self) {
+        let sink = self.lexer.sink();
+        sink.leave_piece(|text| self.source.source_len(text));
     }
 
     fn end(&mut self) {
         let sink = self.lexer.sink();
-        if !self.unread.is_empty() {
-            sink.next_piece(&Piece::Replaced(self.unread.len()));
-            self.unread = 0..0;
-        }
         while !sink.queue().is_empty() {
             self.lexer.feed();
         }
-        sink.end_input();
+        sink.end_input(|text| self.source.source_len(text));
         self.lexer.tokenizer.end();
         self.ended = true;
     }

@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 
 use rdf_structural_model::DocumentPosition;
 use tokio::io::AsyncRead;
+use xml_input::CharacterEncoding;
 
 use super::event::{HtmlEvent, StartTag};
 use super::markup::XmlMarkup;
@@ -170,6 +171,14 @@ impl<R: AsyncRead + Unpin> Events for HtmlEvents<R> {
             Stage::Body { processor, .. } => processor.declared.as_ref(),
             Stage::Head { .. } => None,
         }
+    }
+
+    fn encoding(&self) -> Option<CharacterEncoding> {
+        self.tokens.encoding()
+    }
+
+    fn declared_encoding(&self) -> Option<&str> {
+        self.tokens.declared_encoding()
     }
 
     fn position(&self) -> DocumentPosition {

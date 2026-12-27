@@ -7,6 +7,7 @@ use quick_xml::events::Event;
 use quick_xml::name::NamespaceResolver;
 use rdf_structural_model::{DatatypeOrigin, DocumentPosition, Triple};
 use tokio::io::AsyncRead;
+use xml_input::CharacterEncoding;
 
 use crate::budget::RETAINED_TEXT;
 use crate::buffers::XmlScratch;
@@ -119,6 +120,25 @@ impl<R: AsyncRead + Unpin> XmlReader<R> {
         self.extraction.datatype_origin()
     }
 
+    /// The encoding in which the document is read, whatever its XML
+    /// declaration says. UTF-16 has its byte order.
+    ///
+    /// `None` before the first call of [`Self::next`]. After an error it is
+    /// what was known by then: nothing for an encoding that is unknown.
+    pub fn encoding(&self) -> Option<CharacterEncoding> {
+        self.extraction.encoding()
+    }
+
+    /// The name of the encoding in the XML declaration, as it is written,
+    /// also if it is not used or was refused.
+    ///
+    /// `None` before the first call of [`Self::next`], and for a document
+    /// that names none. If it means another encoding than
+    /// [`Self::encoding`], the document says something wrong about itself.
+    pub fn declared_encoding(&self) -> Option<&str> {
+        self.extraction.declared_encoding()
+    }
+
     /// Where the document could not be read further: the byte offset and
     /// line of the start of the XML event (tag, text, comment and so on)
     /// at which reading failed. It does not depend on how the source divides
@@ -146,6 +166,8 @@ pub(crate) struct XmlEvents<R> {
     input: Vec<u8>,
     root_seen: bool,
     declaration_seen: bool,
+    /// The name of the encoding in the XML declaration.
+    declared_encoding: Option<Box<str>>,
     /// Whether the XML declaration says that no external DTD matters.
     standalone: bool,
     /// Whether an event was read, so that no XML declaration can follow that
@@ -171,6 +193,7 @@ impl<R: AsyncRead + Unpin> XmlEvents<R> {
             input: buffers.input,
             root_seen: false,
             declaration_seen: false,
+            declared_encoding: None,
             standalone: false,
             started: false,
         }
@@ -199,6 +222,15 @@ impl<R: AsyncRead + Unpin> Events for XmlEvents<R> {
 
     fn declared(&self) -> Option<&DeclaredPrefixes> {
         self.processor.declared.as_ref()
+    }
+
+    fn encoding(&self) -> Option<CharacterEncoding> {
+        self.reader.get_ref().encoding()
+    }
+
+    fn declared_encoding(&self) -> Option<&str> {
+        let refused = || self.reader.get_ref().refused_encoding();
+        self.declared_encoding.as_deref().or_else(refused)
     }
 
     fn position(&self) -> DocumentPosition {
@@ -284,13 +316,15 @@ impl<R: AsyncRead + Unpin> Events for XmlEvents<R> {
                 )?;
             }
             Event::Decl(declaration) if !self.root_seen && !self.declaration_seen => {
-                if declaration.version()?.as_ref() != "1.0" {
-                    return Err(Error::Unsupported("only XML 1.0"));
+                let encoding = declaration.encoding().transpose();
+                if let Ok(Some(name)) = &encoding {
+                    self.declared_encoding = Some(name.as_ref().into());
                 }
-                let encoding = declaration
-                    .encoding()
-                    .transpose()
-                    .map_err(|_| Error::Syntax("invalid XML encoding declaration"))?;
+                if declaration.version()?.as_ref() != "1.0" {
+                    return Err(Error::Unsupported("another XML version than 1.0"));
+                }
+                let encoding =
+                    encoding.map_err(|_| Error::Syntax("invalid XML encoding declaration"))?;
                 // The source has read the document in the encoding, unless
                 // something stands before the declaration.
                 if !is_first && encoding.is_some_and(|name| !name.eq_ignore_ascii_case("UTF-8")) {

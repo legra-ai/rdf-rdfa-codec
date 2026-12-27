@@ -8,7 +8,7 @@ use rdf_structural_model::DocumentPosition;
 use super::elements::OpenElements;
 use super::event::HtmlEvent;
 use super::event_queue::EventQueue;
-use super::input::{Piece, Place, TokenInput};
+use super::input::{Place, TokenInput};
 use super::names::ContentModel;
 
 /// Receives tokens and queues element events for RDFa processing.
@@ -48,29 +48,30 @@ impl EventSink {
         self.exceeded.get()
     }
 
-    /// Replace the consumed input by its next piece.
-    pub(crate) fn next_piece(&self, piece: &Piece<'_>) {
-        self.leave_piece();
+    /// Replace the consumed input by its next piece. `len` tells how many
+    /// bytes of the document gave a part of the last one.
+    pub(crate) fn next_piece(&self, piece: &str, len: impl Fn(&[u8]) -> u64) {
+        self.leave_piece(len);
         if !self.exceeded.get() {
             self.input.borrow_mut().enter(piece, &self.queue);
         }
     }
 
     /// Give up the consumed piece of input.
-    pub(crate) fn leave_piece(&self) {
-        if !self.input.borrow_mut().leave() {
+    pub(crate) fn leave_piece(&self, len: impl Fn(&[u8]) -> u64) {
+        if !self.input.borrow_mut().leave(len) {
             self.exceeded.set(true);
         }
     }
 
     /// Leave the last piece of the input.
-    pub(crate) fn end_input(&self) {
+    pub(crate) fn end_input(&self, len: impl Fn(&[u8]) -> u64) {
         self.ending.set(true);
-        self.leave_piece();
+        self.leave_piece(len);
     }
 
     /// Pass over bytes at the start of the document.
-    pub(crate) fn skip(&self, bytes: usize) {
+    pub(crate) fn skip(&self, bytes: u64) {
         self.input.borrow_mut().skip(bytes);
     }
 
@@ -79,13 +80,18 @@ impl EventSink {
         self.input.borrow().start()
     }
 
-    /// The bytes of the document in complete tokens.
+    /// The bytes of the text in complete tokens.
     pub(crate) fn consumed(&self) -> u64 {
         self.input.borrow().consumed()
     }
 
-    pub(crate) fn position(&self, place: Place) -> DocumentPosition {
-        self.input.borrow_mut().position(place)
+    /// Where the current piece starts.
+    pub(crate) fn front(&self) -> DocumentPosition {
+        self.input.borrow().front()
+    }
+
+    pub(crate) fn position(&self, place: Place, len: impl Fn(&[u8]) -> u64) -> DocumentPosition {
+        self.input.borrow_mut().position(place, len)
     }
 
     /// The input the tokenizer reads.

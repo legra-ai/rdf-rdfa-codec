@@ -12,6 +12,7 @@ categories = ["parser-implementations", "encoding"]
 include = ["/src", "/tests", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE"]
 
 [dependencies]
+encoding_rs = { version = "0.8.44", default-features = false }
 html5ever = "0.40.1"
 iri-namespace = "0.2.39"
 iri-rfc3987 = "0.3.31"
@@ -22,8 +23,7 @@ rdf-reasoning = "2.23.34"
 rdf-structural-model = "0.7.39"
 thiserror = "2"
 tokio = { version = "1", features = ["io-util"] }
-
-xml-input = "0.0.1"
+xml-input = "0.0.2"
 xsd-datatypes = "0.1.0-alpha.5"
 
 [dev-dependencies]
@@ -40,3 +40,6 @@ tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }
 name = "rdfa_comparison"
 path = "benches/comparison/main.rs"
 harness = false
+
+[patch.crates-io]
+xml-input = { git = "https://github.com/legra-ai/xml-input", rev = "33fbe57a5dd2c4898bd10a4ea195c729cd8a6513" }

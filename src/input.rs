@@ -69,6 +69,16 @@ impl<R> XmlInput<R> {
         }
     }
 
+    /// The encoding in which the document is read, once that is known.
+    pub(crate) fn encoding(&self) -> Option<CharacterEncoding> {
+        self.source.encoding()
+    }
+
+    /// The name of the encoding for which the document was refused.
+    pub(crate) fn refused_encoding(&self) -> Option<&str> {
+        self.source.refused_name()
+    }
+
     pub(crate) fn into_inner(self) -> R {
         self.source.into_inner()
     }

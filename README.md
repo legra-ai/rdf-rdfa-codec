@@ -203,10 +203,39 @@ its XML declaration, and else in UTF-8: UTF-8, UTF-16, US-ASCII, ISO-8859,
 Windows, KOI8 and the common East Asian encodings. Give the `charset` of an HTTP
 `Content-Type` to `with_encoding`. Decoding streams within the same input buffer.
 An unknown encoding, a name that contradicts the document, and bytes that are
-wrong in the encoding are `Error::Encoding`. `HtmlReader` reads UTF-8 only and
-refuses a document that is said to be in another encoding.
+wrong in the encoding are `Error::Encoding`.
 
-These three readers also use what a DOCTYPE declares in the document itself:
+`HtmlReader` finds the encoding as the
+[HTML standard](https://html.spec.whatwg.org/multipage/parsing.html#determining-the-character-encoding)
+says, in this order:
+
+1. a byte order mark,
+2. the caller, with `Config::with_encoding`,
+3. a `<meta charset>` or `<meta http-equiv="content-type">` in the first 1,024 bytes
+   of the page, or else an XML declaration,
+4. otherwise the page is in UTF-8. The reader never guesses.
+
+A page is read further as soon as this is known. Only one that names no encoding waits for
+its first 1,024 bytes or its end.
+
+- Names mean what they mean in HTML, also those of the caller: `ISO-8859-1` and
+  `US-ASCII` are windows-1252, with `€` and curly quotation marks. UTF-16 in a `<meta>` is
+  UTF-8. A name that the standard does not know is passed over.
+- Pages often are not in the encoding that they name. A browser then shows U+FFFD, but in
+  a graph that is lost text. So a byte that is wrong in the encoding ends the page with
+  `EncodingError::Malformed`, which has the encoding, the byte offset and the line. A
+  U+FFFD that is really in the page is read. If only the name of the encoding is wrong, give the right
+  one with `Config::with_encoding`.
+- `ISO-2022-JP`, which the standard knows, cannot be read: `EncodingError::Unsupported`.
+
+The byte limit counts the bytes of the document. Its text is held in UTF-8, which takes up to
+three bytes for one byte of a single-byte encoding.
+
+Every reader tells the encoding in which it reads the document with `encoding()`, and the
+name that the document has with `declared_encoding()`, also after an error. So a program
+can say "read as UTF-8, but the page names windows-1252".
+
+The XML and XHTML readers also use what a DOCTYPE declares in the document itself:
 entities whose text has no markup, and the defaults and types of attributes, so
 `property` or `xmlns` can come from an `ATTLIST`. An external DTD is accepted but
 never fetched: a reference to an entity that it may declare, such as `&nbsp;`, is
