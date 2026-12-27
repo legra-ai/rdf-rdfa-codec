@@ -112,7 +112,13 @@ impl<R> XmlInput<R> {
     /// `event`.
     #[cold]
     pub(crate) fn read_error(&self, error: quick_xml::Error, event: &[u8]) -> Error {
-        match self.failure.clone().or_else(|| self.malformed(event)) {
+        let wrong = match (&self.failure, &error) {
+            (Some(failure), _) => Some(failure.clone()),
+            // The source failed, perhaps within a character.
+            (None, quick_xml::Error::Io(_)) => None,
+            (None, _) => self.malformed(event),
+        };
+        match wrong {
             // The limit may have cut the last character.
             Some(_) if self.source.bytes_read() > self.limit as u64 => {
                 Error::InputLimit { limit: self.limit }

@@ -353,3 +353,17 @@ async fn no_statement_has_wrong_bytes() {
         }
     }
 }
+
+/// A source that fails within a character says nothing about the document.
+#[tokio::test]
+async fn a_source_that_fails_is_no_wrong_encoding() {
+    let head = "<html xmlns='http://www.w3.org/1999/xhtml'><head/><body><p property='e:p'>";
+    let bytes = [head.as_bytes(), b"\xE4\xB8"].concat();
+    for host in XML {
+        for piece in [1, usize::MAX] {
+            let source = Pieces::new(&bytes, piece).failing();
+            let (_, failure) = AnyReader::outcome(host, source, &config("e")).await;
+            assert!(matches!(failure, Some((Error::Io(_), _))), "{failure:?}");
+        }
+    }
+}
