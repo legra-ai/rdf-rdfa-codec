@@ -4,6 +4,7 @@ use iri_namespace::PrefixLabel;
 use iri_rfc3987::IriRef;
 use rdf_structural_model::{DatatypeOrigin, DocumentPosition, Triple};
 use tokio::io::AsyncRead;
+use xml_input::CharacterEncoding;
 
 use super::events::HtmlEvents;
 use crate::copy::PatternCopier;
@@ -20,6 +21,15 @@ use crate::{Config, Error, ReaderBuffers};
 /// is settled. `rdfa:copy` statements and pattern statements are held back
 /// until the document ends. An error ends the document, and
 /// [`HtmlReader::error_position`] tells where it could not be read.
+///
+/// The encoding is found as the HTML standard says: by a byte order mark,
+/// else [`Config::with_encoding`], else a `<meta>` in the first 1,024 bytes
+/// of the page, else it is UTF-8. Names mean what they mean in HTML:
+/// `ISO-8859-1` and `US-ASCII` are windows-1252, and UTF-16 in a `<meta>` is
+/// UTF-8. Bytes that are wrong in the encoding are
+/// [`Error::Encoding`](crate::Error::Encoding), where a browser shows U+FFFD.
+/// A page that names no encoding gives its first statement only when 1,024
+/// bytes or its end have arrived, unless the caller tells the encoding.
 ///
 /// Cancellation: dropping a pending `next` future loses nothing, and the
 /// next call continues where it waited.
@@ -94,6 +104,28 @@ impl<R: AsyncRead + Unpin> HtmlReader<R> {
     /// statement has the answer of the original.
     pub const fn datatype_origin(&self) -> Option<DatatypeOrigin> {
         self.extraction.datatype_origin()
+    }
+
+    /// The encoding in which the page is read, whatever it says itself.
+    /// UTF-16 has its byte order.
+    ///
+    /// `None` until the start of the page has told it, which is at the latest
+    /// when [`Self::next`] returns first. After an error it is what was known
+    /// by then: nothing for a page that names an encoding that cannot be read.
+    pub fn encoding(&self) -> Option<CharacterEncoding> {
+        self.extraction.encoding()
+    }
+
+    /// The name of the encoding in the first 1,024 bytes of the page, as it
+    /// is written: in a `<meta>`, or else in an XML declaration. It is also
+    /// here if it is not used, because a byte order mark or the caller told
+    /// the encoding, or because nobody knows the name.
+    ///
+    /// `None` for a page that names none there, and until that part of it has
+    /// been read. Pages often say something wrong about themselves: compare
+    /// it with [`Self::encoding`].
+    pub fn declared_encoding(&self) -> Option<&str> {
+        self.extraction.declared_encoding()
     }
 
     /// Where the document could not be read further: the byte offset and

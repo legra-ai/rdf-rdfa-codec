@@ -15,19 +15,10 @@ pub(super) enum Place {
     Earlier(DocumentPosition),
 }
 
-/// One piece of decoded input.
-pub(super) enum Piece<'a> {
-    Text(&'a str),
-    /// This many bytes that are not UTF-8, decoded as U+FFFD.
-    Replaced(usize),
-}
-
 /// The current piece of input, which the tokenizer has consumed up to the
 /// end of its last token and, usually, not beyond.
 pub(super) struct TokenInput {
     piece: StrTendril,
-    /// The bytes the piece has in the document.
-    length: usize,
     /// The last byte before the piece.
     previous: u8,
     /// Where the piece starts.
@@ -49,7 +40,6 @@ impl Default for TokenInput {
     fn default() -> Self {
         Self {
             piece: StrTendril::new(),
-            length: 0,
             previous: 0,
             front: DocumentPosition::START,
             counted: (0, DocumentPosition::START),
@@ -67,7 +57,13 @@ impl TokenInput {
         self.start
     }
 
-    /// The bytes of the document before [`Self::start`].
+    /// Where the current piece starts.
+    pub(super) const fn front(&self) -> DocumentPosition {
+        self.front
+    }
+
+    /// The bytes of the text before [`Self::start`]: those of the document,
+    /// if it is not decoded.
     pub(super) const fn consumed(&self) -> u64 {
         match self.start {
             Place::InPiece(at) => self.front.byte_offset() + at as u64,
@@ -76,35 +72,42 @@ impl TokenInput {
     }
 
     /// Pass over bytes before the first piece, without a line feed.
-    pub(super) const fn skip(&mut self, bytes: usize) {
-        let offset = self.front.byte_offset() + bytes as u64;
+    pub(super) const fn skip(&mut self, bytes: u64) {
+        let offset = self.front.byte_offset() + bytes;
         self.front = DocumentPosition::new(offset, self.front.line());
         self.counted = (0, self.front);
     }
 
-    /// The position of `place`, which counts the lines before it.
-    pub(super) fn position(&mut self, place: Place) -> DocumentPosition {
+    /// The position of `place`, which counts the lines before it. `len`
+    /// tells how many bytes of the document gave a part of the piece.
+    pub(super) fn position(
+        &mut self,
+        place: Place,
+        len: impl Fn(&[u8]) -> u64,
+    ) -> DocumentPosition {
         let at = match place {
             Place::Earlier(position) => return position,
             Place::InPiece(at) => at,
         };
-        if self.length != self.piece.len() {
-            let offset = self.front.byte_offset() + at.min(self.length) as u64;
-            return DocumentPosition::new(offset, self.front.line());
-        }
+        let after = |position: DocumentPosition, text: &[u8]| {
+            DocumentPosition::new(
+                position.byte_offset() + len(text),
+                position.after(text).line(),
+            )
+        };
         let bytes = self.piece.as_bytes();
         let (counted, position) = self.counted;
         if at < counted {
-            return self.front.after(&bytes[..at]);
+            return after(self.front, &bytes[..at]);
         }
-        self.counted = (at, position.after(&bytes[counted..at]));
+        self.counted = (at, after(position, &bytes[counted..at]));
         self.counted.1
     }
 
     /// Leave the current piece, which the tokenizer has consumed. Returns
     /// false when its unfinished tag has too many attributes.
     #[must_use]
-    pub(super) fn leave(&mut self) -> bool {
+    pub(super) fn leave(&mut self, len: impl Fn(&[u8]) -> u64) -> bool {
         let unfinished = match self.start {
             Place::InPiece(at) => {
                 self.attributes = None;
@@ -117,12 +120,12 @@ impl TokenInput {
                 .get_or_insert_with(AttributeCount::new)
                 .read(unfinished);
         }
-        self.run = self.run.map(|run| Place::Earlier(self.position(run)));
+        self.run = self.run.map(|run| Place::Earlier(self.position(run, &len)));
         self.start = match self.start {
             Place::InPiece(at) if at >= self.piece.len() => Place::InPiece(0),
-            start => Place::Earlier(self.position(start)),
+            start => Place::Earlier(self.position(start, &len)),
         };
-        self.front = self.position(Place::InPiece(self.piece.len()));
+        self.front = self.position(Place::InPiece(self.piece.len()), &len);
         self.counted = (0, self.front);
         self.previous = self
             .piece
@@ -131,18 +134,14 @@ impl TokenInput {
             .copied()
             .unwrap_or(self.previous);
         self.piece = StrTendril::new();
-        self.length = 0;
         self.attributes
             .as_ref()
             .is_none_or(|attributes| !attributes.exceeds_limit())
     }
 
     /// Add the next piece to the tokenizer's `queue`, after [`Self::leave`].
-    pub(super) fn enter(&mut self, piece: &Piece<'_>, queue: &BufferQueue) {
-        (self.piece, self.length) = match piece {
-            Piece::Text(text) => (StrTendril::from_slice(text), text.len()),
-            Piece::Replaced(bytes) => (StrTendril::from_char(char::REPLACEMENT_CHARACTER), *bytes),
-        };
+    pub(super) fn enter(&mut self, piece: &str, queue: &BufferQueue) {
+        self.piece = StrTendril::from_slice(piece);
         if std::mem::take(&mut self.after_return) && self.piece.starts_with('\n') {
             self.start = Place::InPiece(1);
         }

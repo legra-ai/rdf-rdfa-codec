@@ -35,7 +35,8 @@ async fn the_first_statement_needs_only_the_first_slice() {
     let mut reader = HtmlReader::new(&mut source, &options);
     assert!(reader.next().await.unwrap().is_some());
     drop(reader);
-    assert_eq!(document.len() - source.len(), 8192);
+    // The first bytes may name the encoding of the page.
+    assert_eq!(document.len() - source.len(), 1024);
 }
 
 #[tokio::test]

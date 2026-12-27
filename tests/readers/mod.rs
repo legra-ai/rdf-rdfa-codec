@@ -9,8 +9,8 @@ use std::num::NonZeroUsize;
 use iri_namespace::PrefixLabel;
 use iri_rfc3987::{Iri, IriRef};
 use rdf_rdfa_codec::{
-    ByteLimit, Config, DocumentPosition, Error, HtmlReader, JsonLdScripts, ReaderBuffers,
-    Xhtml1Reader, XhtmlReader, XmlReader,
+    ByteLimit, CharacterEncoding, Config, DocumentPosition, Error, HtmlReader, JsonLdScripts,
+    ReaderBuffers, Xhtml1Reader, XhtmlReader, XmlReader,
 };
 use rdf_structural_model::Triple;
 use tokio::io::AsyncRead;
@@ -115,6 +115,24 @@ impl<R: AsyncRead + Unpin> AnyReader<R> {
             Self::Html(reader) => text(reader.declared_prefixes()),
             Self::Xhtml(reader) => text(reader.declared_prefixes()),
             Self::Xhtml1(reader) => text(reader.declared_prefixes()),
+        }
+    }
+
+    pub fn encoding(&self) -> Option<CharacterEncoding> {
+        match self {
+            Self::Xml(reader) => reader.encoding(),
+            Self::Html(reader) => reader.encoding(),
+            Self::Xhtml(reader) => reader.encoding(),
+            Self::Xhtml1(reader) => reader.encoding(),
+        }
+    }
+
+    pub fn declared_encoding(&self) -> Option<&str> {
+        match self {
+            Self::Xml(reader) => reader.declared_encoding(),
+            Self::Html(reader) => reader.declared_encoding(),
+            Self::Xhtml(reader) => reader.declared_encoding(),
+            Self::Xhtml1(reader) => reader.declared_encoding(),
         }
     }
 

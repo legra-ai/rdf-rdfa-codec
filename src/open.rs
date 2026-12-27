@@ -5,7 +5,7 @@ use crate::{CharacterEncoding, Config, HtmlReader, Xhtml1Reader, XhtmlReader, Xm
 impl<'a> HtmlReader<&'a [u8]> {
     /// Read a document that is already decoded, such as a `String`.
     ///
-    /// The text is read as what it is, whatever encoding
+    /// The text is read as what it is, whatever encoding its `<meta>` or
     /// [`Config::with_encoding`] names. A byte order mark at its start is
     /// passed. Positions count the bytes of `text`.
     pub fn from_text(text: &'a str, config: &Config) -> Self {

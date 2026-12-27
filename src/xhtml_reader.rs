@@ -6,6 +6,7 @@ use iri_namespace::PrefixLabel;
 use iri_rfc3987::IriRef;
 use rdf_structural_model::{DatatypeOrigin, DocumentPosition, Triple};
 use tokio::io::{AsyncRead, AsyncReadExt, Chain};
+use xml_input::CharacterEncoding;
 
 use crate::budget::RETAINED_TEXT;
 use crate::copy::PatternCopier;
@@ -130,6 +131,20 @@ impl<R: AsyncRead + Unpin> Events for XhtmlEvents<R> {
         }
     }
 
+    fn encoding(&self) -> Option<CharacterEncoding> {
+        match &self.phase {
+            Phase::Body(events) => events.encoding(),
+            Phase::Head { .. } | Phase::Taken { .. } => None,
+        }
+    }
+
+    fn declared_encoding(&self) -> Option<&str> {
+        match &self.phase {
+            Phase::Body(events) => events.declared_encoding(),
+            Phase::Head { .. } | Phase::Taken { .. } => None,
+        }
+    }
+
     fn position(&self) -> DocumentPosition {
         match &self.phase {
             Phase::Head { .. } => DocumentPosition::START,
@@ -223,6 +238,26 @@ impl<R: AsyncRead + Unpin> XhtmlReader<R> {
     /// statement has the answer of the original.
     pub const fn datatype_origin(&self) -> Option<DatatypeOrigin> {
         self.extraction.datatype_origin()
+    }
+
+    /// The encoding in which the document is read, whatever its XML
+    /// declaration says. UTF-16 has its byte order.
+    ///
+    /// `None` before the first call of [`Self::next`]. After an error it is
+    /// what was known by then: nothing for an encoding that is unknown, or
+    /// if the source failed within the document head.
+    pub fn encoding(&self) -> Option<CharacterEncoding> {
+        self.extraction.encoding()
+    }
+
+    /// The name of the encoding in the XML declaration, as it is written,
+    /// also if it is not used or was refused.
+    ///
+    /// `None` before the first call of [`Self::next`], and for a document
+    /// that names none. If it means another encoding than
+    /// [`Self::encoding`], the document says something wrong about itself.
+    pub fn declared_encoding(&self) -> Option<&str> {
+        self.extraction.declared_encoding()
     }
 
     /// Where the document could not be read further: the byte offset and
@@ -319,6 +354,26 @@ impl<R: AsyncRead + Unpin> Xhtml1Reader<R> {
     /// statement has the answer of the original.
     pub const fn datatype_origin(&self) -> Option<DatatypeOrigin> {
         self.extraction.datatype_origin()
+    }
+
+    /// The encoding in which the document is read, whatever its XML
+    /// declaration says. UTF-16 has its byte order.
+    ///
+    /// `None` before the first call of [`Self::next`]. After an error it is
+    /// what was known by then: nothing for an encoding that is unknown, or
+    /// if the source failed within the document head.
+    pub fn encoding(&self) -> Option<CharacterEncoding> {
+        self.extraction.encoding()
+    }
+
+    /// The name of the encoding in the XML declaration, as it is written,
+    /// also if it is not used or was refused.
+    ///
+    /// `None` before the first call of [`Self::next`], and for a document
+    /// that names none. If it means another encoding than
+    /// [`Self::encoding`], the document says something wrong about itself.
+    pub fn declared_encoding(&self) -> Option<&str> {
+        self.extraction.declared_encoding()
     }
 
     /// Where the document could not be read further: the byte offset and

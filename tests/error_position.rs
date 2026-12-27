@@ -93,9 +93,6 @@ async fn an_html_error_has_the_place_of_its_token() {
         let marked = format!("{before}§<p about='[x'>");
         fails_at_mark(Host::Html, marked.as_bytes(), &config("place")).await;
     }
-    // Bytes that are not UTF-8 count as they are in the document.
-    let marked = b"\n\xff\n\xe2\x82 \xf0\x9f\x92\n\xc3\xa9\xc2\xa7<p about='[x'>";
-    fails_at_mark(Host::Html, marked, &config("place")).await;
 }
 
 #[tokio::test]

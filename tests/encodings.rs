@@ -192,16 +192,6 @@ async fn the_declaration_does_not_count_for_decoded_text() {
 }
 
 #[tokio::test]
-async fn html_is_read_in_utf8_only() {
-    let html = "<p property='dc:x'>a</p>".as_bytes();
-    let given = |name: &str| config("e").with_encoding(name.parse().unwrap());
-    assert_eq!(triples(Host::Html, html, 9, &given("utf-8")).await.len(), 1);
-    let (seen, failure) = read(Host::Html, html, 9, &given("koi8-r")).await;
-    assert!(seen.is_empty());
-    assert!(matches!(failure, Some((Error::Unsupported(_), _))));
-}
-
-#[tokio::test]
 async fn wrong_bytes_are_reported_where_they_are() {
     for (form, name, wrong) in [
         (Form::Utf8, "UTF-8", &b"\xC3("[..]),

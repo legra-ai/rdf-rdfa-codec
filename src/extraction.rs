@@ -3,6 +3,7 @@
 use iri_namespace::PrefixLabel;
 use iri_rfc3987::IriRef;
 use rdf_structural_model::{DatatypeOrigin, DocumentPosition, Triple};
+use xml_input::CharacterEncoding;
 
 use crate::copy::{DeferredCopies, PatternCopier};
 use crate::declared::DeclaredPrefixes;
@@ -21,6 +22,12 @@ pub(crate) trait Events {
 
     /// The prefixes that the document declared so far, if they are kept.
     fn declared(&self) -> Option<&DeclaredPrefixes>;
+
+    /// The encoding in which the document is read, once that is known.
+    fn encoding(&self) -> Option<CharacterEncoding>;
+
+    /// The name of the encoding in the document, as far as it was read.
+    fn declared_encoding(&self) -> Option<&str>;
 
     /// Where the event of the last step starts.
     fn position(&self) -> DocumentPosition;
@@ -90,6 +97,16 @@ impl<E: Events> Extraction<E> {
             .declared()
             .into_iter()
             .flat_map(DeclaredPrefixes::iter)
+    }
+
+    /// The encoding in which the document is read.
+    pub(crate) fn encoding(&self) -> Option<CharacterEncoding> {
+        self.events.encoding()
+    }
+
+    /// The name of the encoding in the document.
+    pub(crate) fn declared_encoding(&self) -> Option<&str> {
+        self.events.declared_encoding()
     }
 
     /// Where the document could not be read further.
