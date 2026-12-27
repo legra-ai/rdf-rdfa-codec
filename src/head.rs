@@ -82,7 +82,7 @@ impl<R: AsyncRead + Unpin> Head<R> {
             reader.get_mut().begin();
             let event = match reader.read_event_into_async(&mut buffer).await {
                 Ok(event) => event,
-                Err(error) => match reader.get_ref().read_error(error) {
+                Err(error) => match reader.get_ref().read_error(error, &buffer) {
                     error @ Error::Io(_) => return Err(error),
                     _ => break None,
                 },

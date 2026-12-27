@@ -215,7 +215,7 @@ impl<R: AsyncRead + Unpin> Events for XmlEvents<R> {
         let processor = &mut self.processor;
         let event = match event {
             Ok(event) => event,
-            Err(error) => return Err(self.reader.get_ref().read_error(error)),
+            Err(error) => return Err(self.reader.get_ref().read_error(error, &self.buffer)),
         };
         match event {
             Event::Start(element) => {

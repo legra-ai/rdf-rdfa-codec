@@ -29,8 +29,6 @@ pub(crate) struct XmlInput<R> {
     block: Vec<u8>,
     start: usize,
     end: usize,
-    /// How many bytes follow `end`: the first part of a character.
-    cut: usize,
     /// The document position of the block's first byte.
     front: DocumentPosition,
     event: EventStart,
@@ -43,9 +41,7 @@ pub(crate) struct XmlInput<R> {
     ended: bool,
     /// The most bytes the document may have.
     limit: usize,
-    /// What is wrong behind the text of the block.
-    wrong: Option<EncodingError>,
-    /// The same, once the tokenizer has come to it.
+    /// Why the source has no more text.
     failure: Option<EncodingError>,
 }
 
@@ -63,14 +59,12 @@ impl<R> XmlInput<R> {
             block: vec![0; config.memory.max_input],
             start: 0,
             end: 0,
-            cut: 0,
             front: DocumentPosition::START,
             event: EventStart::InBlock(0),
             passed: (0, 0),
             is_decoded: true,
             ended: false,
             limit,
-            wrong: None,
             failure: None,
         }
     }
@@ -114,17 +108,30 @@ impl<R> XmlInput<R> {
         }
     }
 
-    /// Why the tokenizer could not read an event from here.
+    /// Why the tokenizer could not read an event, of which it has the bytes
+    /// `event`.
     #[cold]
-    pub(crate) fn read_error(&self, error: quick_xml::Error) -> Error {
-        match &self.failure {
+    pub(crate) fn read_error(&self, error: quick_xml::Error, event: &[u8]) -> Error {
+        match self.failure.clone().or_else(|| self.malformed(event)) {
             // The limit may have cut the last character.
             Some(_) if self.source.bytes_read() > self.limit as u64 => {
                 Error::InputLimit { limit: self.limit }
             }
-            Some(error) => Error::Encoding(error.clone()),
+            Some(error) => Error::Encoding(error),
             None => Error::of_tokenizer(error),
         }
+    }
+
+    /// What is wrong in the current `event`. The source does not check a
+    /// document in UTF-8. The tokenizer does, but does not tell the place.
+    fn malformed(&self, event: &[u8]) -> Option<EncodingError> {
+        let valid = std::str::from_utf8(event).err()?.valid_up_to();
+        let place = self.after(self.event_position(), &event[..valid]);
+        Some(EncodingError::Malformed {
+            encoding: CharacterEncoding::UTF_8,
+            byte_offset: place.byte_offset(),
+            line: place.line(),
+        })
     }
 
     /// The place after `text` of the block, which follows `position`.
@@ -156,7 +163,6 @@ impl<R> XmlInput<R> {
         }
         self.front = self.after(position, &self.block[counted..self.end]);
         self.passed = (0, self.front.byte_offset());
-        self.block.copy_within(self.end..self.end + self.cut, 0);
         self.start = 0;
         self.end = 0;
     }
@@ -176,49 +182,25 @@ impl<R: AsyncRead + Unpin> XmlInput<R> {
     /// Read until there is text to give or the source has ended.
     #[cold]
     fn poll_refill(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        while self.start == self.end && !self.ended && self.wrong.is_none() {
+        while self.start == self.end && !self.ended {
             if self.end > 0 {
                 self.leave_block();
             }
-            let mut room = ReadBuf::new(&mut self.block[self.cut..]);
+            let mut room = ReadBuf::new(&mut self.block);
             match ready!(self.source.poll_read(cx, &mut room)) {
                 Ok(()) => {}
                 Err(ReadError::Io(error)) => return Poll::Ready(Err(error)),
                 Err(ReadError::Encoding(error)) => {
-                    self.wrong = Some(error);
-                    break;
+                    self.failure = Some(error);
+                    return Poll::Ready(Err(io::Error::other("undecodable XML input")));
                 }
             }
-            let read = room.filled().len();
-            self.ended = read == 0;
+            self.end = room.filled().len();
+            self.ended = self.end == 0;
             self.is_decoded = self.source.needed_room() > 1;
-            self.check_characters(self.cut + read);
             self.skip_mark();
         }
-        if self.start == self.end && self.wrong.is_some() {
-            self.failure.clone_from(&self.wrong);
-            return Poll::Ready(Err(io::Error::other("undecodable XML input")));
-        }
         Poll::Ready(Ok(()))
-    }
-
-    /// Let the block end with the last whole character of its `filled` bytes,
-    /// before any that is wrong. The source checks UTF-8 no more than this.
-    fn check_characters(&mut self, filled: usize) {
-        let checked = std::str::from_utf8(&self.block[..filled]).map(str::len);
-        self.end = checked.unwrap_or_else(|error| error.valid_up_to());
-        self.cut = filled - self.end;
-        if let Err(error) = checked
-            && (error.error_len().is_some() || self.ended)
-        {
-            let place = self.after(self.front, &self.block[..self.end]);
-            self.cut = 0;
-            self.wrong = Some(EncodingError::Malformed {
-                encoding: CharacterEncoding::UTF_8,
-                byte_offset: place.byte_offset(),
-                line: place.line(),
-            });
-        }
     }
 }
 

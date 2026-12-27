@@ -301,3 +301,55 @@ async fn the_document_limit_counts_the_source() {
         }
     }
 }
+
+/// UTF-8 is checked event by event, so a wrong byte never gets into a
+/// statement, whatever follows it, and the first one is reported.
+#[tokio::test]
+async fn no_statement_has_wrong_bytes() {
+    let good = "<p property='e:p'>first</p>";
+    for (before, after) in [
+        ("<p property='e:p'>\né", "a</p>"),
+        ("<p property='e:p' content='\né", "'/>"),
+        ("<p property='e:p' datatype='rdf:XMLLiteral'><b/>\n", "</p>"),
+        (
+            "<p property='e:p' datatype='rdf:XMLLiteral'><b title='",
+            "'/></p>",
+        ),
+        ("<p property='e:p'><!-- \n", " --></p>"),
+        ("<p property='e:p'><?p \n", "?></p>"),
+        ("<p property='e:p'><![CDATA[\n", "]]></p>"),
+        ("<p property='e:", "'>a</p>"),
+        ("<p property='e:p'>a</p", ">"),
+        ("<p property='e:p'>a</p></body></html>\n<!--", "-->"),
+        ("<p property='e:p'>a</p></body></html>\n", ""),
+    ] {
+        let head = "<html xmlns='http://www.w3.org/1999/xhtml'><head/><body>";
+        let start = format!("{head}{good}{before}");
+        for wrong in [
+            &b"\xC3"[..],
+            b"\xFF",
+            b"\xE4\xB8",
+            b"\xED\xA0\x80",
+            b"\xC0\xAF",
+        ] {
+            let bytes = [start.as_bytes(), wrong, after.as_bytes(), b"\xFF"].concat();
+            for host in XML {
+                for piece in [1, 2, 7, usize::MAX] {
+                    let (seen, failure) = read(host, &bytes, piece, &config("e")).await;
+                    let context = format!("{host:?} {before:?} {wrong:?} {piece}");
+                    let Some((Error::Encoding(error), _)) = failure else {
+                        panic!("{context}: {failure:?}")
+                    };
+                    let expected = EncodingError::Malformed {
+                        encoding: CharacterEncoding::UTF_8,
+                        byte_offset: start.len() as u64,
+                        line: (1 + start.matches('\n').count() as u64).try_into().unwrap(),
+                    };
+                    assert_eq!(error, expected, "{context}");
+                    let complete = 1 + usize::from(before.contains("</p>"));
+                    assert_eq!(seen.len(), complete, "{context}: {seen:?}");
+                }
+            }
+        }
+    }
+}
