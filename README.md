@@ -4,7 +4,8 @@ Extract RDF embedded in HTML and XML. Target [RDFa Core 1.1, Third Edition](http
 
 ## XML+RDFa reader
 
-`XmlReader` extracts `property` literal statements from UTF-8 XML 1.0 input.
+`XmlReader` extracts `property` literal statements from XML 1.0 input in
+any common [encoding](#encodings-and-document-type-declarations).
 It uses `content` when present and otherwise concatenates descendant text
 in document order. It resolves IRI subjects and inherits `xml:base`,
 `xml:lang`, and prefix mappings. It supports plain, language-tagged, and
@@ -137,7 +138,8 @@ processing with these host-language rules:
 - XHTML+RDFa 1.1 adds the XHTML vocabulary terms, such as `next` and
   `stylesheet`, to the initial context. HTML+RDFa uses the RDFa Core
   initial context.
-- The XHTML readers accept a DOCTYPE without an internal subset.
+- `HtmlReader` accepts any DOCTYPE, as HTML does. What the XML and XHTML
+  readers make of one is told [below](#encodings-and-document-type-declarations).
 
 `HtmlReader` scans static HTML for embedded RDFa; it does not rebuild the
 DOM a browser would build. The [html5ever](https://crates.io/crates/html5ever)
@@ -185,6 +187,33 @@ The rest of the document is read on demand. Held-back pattern statements and
 holds one document and releases it before it returns, so memory does not
 accumulate across documents.
 
+## Encodings and document type declarations
+
+> **Text that is already decoded.** `new` takes the bytes of the document as they
+> were stored or sent. For a `String` or `&str`, use `from_text(text, &config)`,
+> which every reader has; for a stream of decoded text, use
+> `config.with_encoding(CharacterEncoding::UTF_8)`. The XML declaration of such
+> text still names the old encoding. `XmlReader::new(text.as_bytes(), &config)`
+> would decode it a second time and give wrong characters without an error: with
+> `encoding="ISO-8859-1"`, `é` becomes `Ã©`.
+
+`XmlReader`, `XhtmlReader` and `Xhtml1Reader` read a document in the encoding
+that its byte order mark tells, or the caller with `Config::with_encoding`, or
+its XML declaration, and else in UTF-8: UTF-8, UTF-16, US-ASCII, ISO-8859,
+Windows, KOI8 and the common East Asian encodings. Give the `charset` of an HTTP
+`Content-Type` to `with_encoding`. Decoding streams within the same input buffer.
+An unknown encoding, a name that contradicts the document, and bytes that are
+wrong in the encoding are `Error::Encoding`. `HtmlReader` reads UTF-8 only and
+refuses a document that is said to be in another encoding.
+
+These three readers also use what a DOCTYPE declares in the document itself:
+entities whose text has no markup, and the defaults and types of attributes, so
+`property` or `xmlns` can come from an `ATTLIST`. An external DTD is accepted but
+never fetched: a reference to an entity that it may declare, such as `&nbsp;`, is
+`Error::ExternalSubset`. In an XML literal an entity gives its text. The
+[`xml-input`](https://crates.io/crates/xml-input) crate does both, for the other
+XML codecs as well.
+
 ## Untrusted input
 
 A document can come from anyone. Whatever it holds, reading it ends in
@@ -208,8 +237,11 @@ the reader keeps more.
 
 The last limit stops documents in which a few bytes stand for many: a long
 subject repeated by every property inside it, relations completed by every
-child, or a pattern copied many times. No reader expands entities that a
-document declares or loads anything a document names.
+child, or a pattern copied many times. No reader loads anything a document
+names.
+
+Entities and attribute defaults that a document declares may add 8 MiB, plus 32
+bytes for each byte read so far, and nest 16 levels deep.
 
 `error_position` gives the byte offset and line of the tag, comment or text at
 which reading failed, however the source divides its bytes. It is `None` for

@@ -4,6 +4,7 @@ use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
 use memory_budget::reader::{MemoryBudget, MemoryBudgetError};
+use xml_input::CharacterEncoding;
 
 use crate::base::Base;
 use crate::budget::MemoryPlan;
@@ -36,6 +37,7 @@ pub struct Config {
     /// The document location, when a `<base>` element replaced it.
     pub(crate) location: Option<Base>,
     pub(crate) memory: MemoryPlan,
+    pub(crate) encoding: Option<CharacterEncoding>,
 }
 
 impl Config {
@@ -68,6 +70,7 @@ impl Config {
             blank_node_scope: None,
             location: None,
             memory: MemoryPlan::DEFAULT_PLAN,
+            encoding: None,
         }
     }
 
@@ -92,6 +95,26 @@ impl Config {
     pub fn with_memory_budget(mut self, budget: MemoryBudget) -> Result<Self, MemoryBudgetError> {
         self.memory = MemoryPlan::try_new(budget)?;
         Ok(self)
+    }
+
+    /// Read the document in `encoding`, which the caller knows from outside
+    /// it, such as from the `charset` of an HTTP `Content-Type`. Only a byte
+    /// order mark outranks it (RFC 7303, section 3); the encoding that the
+    /// XML declaration names is not looked at.
+    ///
+    /// Text that was decoded before it came here is in
+    /// [`CharacterEncoding::UTF_8`], whatever its declaration says.
+    ///
+    /// This is for the XML and XHTML readers. [`HtmlReader`] reads UTF-8 only,
+    /// and refuses a document that is said to be in another encoding with
+    /// [`Error::Unsupported`].
+    ///
+    /// [`HtmlReader`]: crate::HtmlReader
+    /// [`Error::Unsupported`]: crate::Error::Unsupported
+    #[must_use]
+    pub const fn with_encoding(mut self, encoding: CharacterEncoding) -> Self {
+        self.encoding = Some(encoding);
+        self
     }
 
     /// Bound the number of list predicates across currently open scopes.

@@ -39,10 +39,6 @@ async fn a_document_cut_anywhere_is_read_or_refused() {
     let document = SAMPLE.as_bytes();
     let end = SAMPLE.trim_end().len();
     for host in Host::ALL {
-        if host == Host::Xml {
-            // XML+RDFa has no DOCTYPE.
-            continue;
-        }
         let (triples, failure) = check_every_division(host, document).await;
         assert!(failure.is_none(), "{host:?}: {failure:?}");
         assert!(triples.len() > 10);

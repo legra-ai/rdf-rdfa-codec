@@ -5,7 +5,7 @@ use std::io::Cursor;
 use iri_namespace::PrefixLabel;
 use iri_rfc3987::IriRef;
 use rdf_structural_model::{DatatypeOrigin, DocumentPosition, Triple};
-use tokio::io::{AsyncRead, AsyncReadExt, Chain, Take};
+use tokio::io::{AsyncRead, AsyncReadExt, Chain};
 
 use crate::budget::RETAINED_TEXT;
 use crate::copy::PatternCopier;
@@ -20,7 +20,7 @@ use crate::xml_reader::XmlEvents;
 use crate::{Config, Error, ReaderBuffers};
 
 /// The read-ahead head followed by the rest of the same source.
-type Resumed<R> = Chain<Cursor<Vec<u8>>, Take<R>>;
+type Resumed<R> = Chain<Cursor<Vec<u8>>, R>;
 
 /// Where reading an XHTML document stands.
 enum Phase<R> {
@@ -71,14 +71,7 @@ impl<R: AsyncRead + Unpin> XhtmlEvents<R> {
         config: &Config,
         mut buffers: ReaderBuffers,
     ) -> Result<(), Error> {
-        let limit = config.max_bytes.get() as u64;
-        let head = Head::read(
-            source.take(limit.saturating_add(1)),
-            config.memory,
-            config.max_depth.get(),
-            &mut buffers,
-        )
-        .await?;
+        let head = Head::read(source, config, &mut buffers).await?;
         self.phase = Phase::Taken {
             position: head.position,
         };
@@ -162,6 +155,15 @@ pub struct XhtmlReader<R> {
 }
 
 impl<R: AsyncRead + Unpin> XhtmlReader<R> {
+    /// Read the bytes of a document as they were stored or sent.
+    ///
+    /// Do not pass the bytes of text that is already decoded: its XML
+    /// declaration still names the old encoding, so the reader decodes it a
+    /// second time and gives wrong characters without an error. With
+    /// `encoding="ISO-8859-1"`, `é` becomes `Ã©`. Use [`Self::from_text`]
+    /// for a `&str`, and for a stream of decoded text
+    /// [`Config::with_encoding`] with
+    /// [`CharacterEncoding::UTF_8`](crate::CharacterEncoding::UTF_8).
     pub fn new(source: R, config: &Config) -> Self {
         Self::with_buffers(source, config, ReaderBuffers::new())
     }
@@ -249,6 +251,15 @@ pub struct Xhtml1Reader<R> {
 }
 
 impl<R: AsyncRead + Unpin> Xhtml1Reader<R> {
+    /// Read the bytes of a document as they were stored or sent.
+    ///
+    /// Do not pass the bytes of text that is already decoded: its XML
+    /// declaration still names the old encoding, so the reader decodes it a
+    /// second time and gives wrong characters without an error. With
+    /// `encoding="ISO-8859-1"`, `é` becomes `Ã©`. Use [`Self::from_text`]
+    /// for a `&str`, and for a stream of decoded text
+    /// [`Config::with_encoding`] with
+    /// [`CharacterEncoding::UTF_8`](crate::CharacterEncoding::UTF_8).
     pub fn new(source: R, config: &Config) -> Self {
         Self::with_buffers(source, config, ReaderBuffers::new())
     }
