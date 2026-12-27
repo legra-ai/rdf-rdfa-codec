@@ -2,24 +2,29 @@
 
 use iri_namespace::PrefixLabel;
 use iri_rfc3987::IriRef;
-use quick_xml::NsReader;
+use quick_xml::Reader;
 use quick_xml::events::Event;
+use quick_xml::name::NamespaceResolver;
 use rdf_structural_model::{DatatypeOrigin, DocumentPosition, Triple};
 use tokio::io::AsyncRead;
 
 use crate::budget::RETAINED_TEXT;
 use crate::buffers::XmlScratch;
 use crate::declared::DeclaredPrefixes;
+use crate::document_type::DocumentType;
 use crate::extraction::{Events, Extraction};
 use crate::host::Host;
+use crate::input::XmlInput;
 use crate::json_ld_scripts::JsonLdScripts;
 use crate::outbox::Outbox;
 use crate::processor::Processor;
 use crate::terms::{check_xml, xml_char, xml_space};
-use crate::xml_input::XmlInput;
 use crate::{Config, Error, ReaderBuffers};
 
 /// Pulls RDFa statements from one XML+RDFa document.
+///
+/// The document is in the encoding of its byte order mark, of
+/// [`Config::with_encoding`] or of its XML declaration, or else in UTF-8.
 ///
 /// The input byte bound also bounds XML token size. A bounded stack retains
 /// context changes. Open text literals share one input-bounded text buffer.
@@ -119,9 +124,10 @@ impl<R: AsyncRead + Unpin> XmlReader<R> {
 
 /// One XML document read event by event through the RDFa processor.
 pub(crate) struct XmlEvents<R> {
-    reader: NsReader<XmlInput<R>>,
+    reader: Reader<XmlInput<R>>,
+    namespaces: NamespaceResolver,
+    document_type: Option<DocumentType>,
     processor: Processor,
-    host: Host,
     limit: usize,
     // bounded: one XML token, capped by the document byte limit.
     buffer: Vec<u8>,
@@ -130,26 +136,33 @@ pub(crate) struct XmlEvents<R> {
     input: Vec<u8>,
     root_seen: bool,
     declaration_seen: bool,
+    /// Whether the XML declaration says that no external DTD matters.
+    standalone: bool,
+    /// Whether an event was read, so that no XML declaration can follow that
+    /// the source has seen.
+    started: bool,
 }
 
 impl<R: AsyncRead + Unpin> XmlEvents<R> {
     /// Reads in `buffers`, whose outbox is the caller's.
     pub(crate) fn new(source: R, config: Config, host: Host, buffers: ReaderBuffers) -> Self {
         let limit = config.max_bytes.get();
-        let mut reader =
-            NsReader::from_reader(XmlInput::new(source, config.memory.max_input, limit));
+        let mut reader = Reader::from_reader(XmlInput::new(source, &config));
         reader.config_mut().expand_empty_elements = true;
         reader.config_mut().check_comments = true;
         Self {
             reader,
+            namespaces: NamespaceResolver::default(),
+            document_type: None,
             processor: Processor::new(config, host, buffers.processor),
-            host,
             limit,
             buffer: buffers.xml.event,
             head: buffers.xml.head,
             input: buffers.input,
             root_seen: false,
             declaration_seen: false,
+            standalone: false,
+            started: false,
         }
     }
 
@@ -186,22 +199,37 @@ impl<R: AsyncRead + Unpin> Events for XmlEvents<R> {
         self.buffer.clear();
         self.reader.get_mut().begin();
         let event = self.reader.read_event_into_async(&mut self.buffer).await;
-        let consumed = self.reader.get_ref().consumed();
-        if consumed > self.limit as u64 {
-            return Err(Error::InputLimit { limit: self.limit });
-        }
+        let consumed = self.reader.get_mut().consumed()?;
         out.expansion.read_to(consumed);
+        let is_first = !std::mem::replace(&mut self.started, true);
         let processor = &mut self.processor;
-        match event.map_err(Error::of_tokenizer)? {
+        let event = match event {
+            Ok(event) => event,
+            Err(error) => return Err(self.reader.get_ref().read_error(error)),
+        };
+        match event {
             Event::Start(element) => {
                 if processor.is_outside_root() && self.root_seen {
                     return Err(Error::Syntax("multiple document elements"));
                 }
                 self.root_seen = true;
+                let element = match &mut self.document_type {
+                    Some(declared) => declared.plain(element)?,
+                    None => element,
+                };
+                self.namespaces
+                    .push(&element)
+                    .map_err(quick_xml::Error::from)?;
                 let position = self.reader.buffer_position();
-                processor.start(self.reader.resolver(), &element, position, out)?;
+                processor.start(&self.namespaces, &element, position, out)?;
+                if let Some(declared) = &self.document_type {
+                    declared.check_growth(consumed)?;
+                }
             }
-            Event::End(element) => processor.end(element.as_ref(), out)?,
+            Event::End(element) => {
+                processor.end(element.as_ref(), out)?;
+                self.namespaces.pop();
+            }
             Event::Text(value) => {
                 check_xml(value.as_ref())?;
                 if processor.is_outside_root() && !value.as_ref().bytes().all(xml_space) {
@@ -226,13 +254,18 @@ impl<R: AsyncRead + Unpin> Events for XmlEvents<R> {
                 let decoded = match reference.resolve_char_ref()? {
                     Some(c) if xml_char(c) => c,
                     Some(_) => return Err(Error::Syntax("invalid XML character reference")),
-                    None => match reference.as_ref() {
-                        "amp" => '&',
-                        "lt" => '<',
-                        "gt" => '>',
-                        "apos" => '\'',
-                        "quot" => '"',
-                        _ => return Err(Error::Unsupported("custom XML entity")),
+                    None => match (reference.as_ref(), &mut self.document_type) {
+                        ("amp", _) => '&',
+                        ("lt", _) => '<',
+                        ("gt", _) => '>',
+                        ("apos", _) => '\'',
+                        ("quot", _) => '"',
+                        (name, Some(declared)) => {
+                            processor.replacement(declared.expand(name)?)?;
+                            declared.check_growth(consumed)?;
+                            return Ok(true);
+                        }
+                        (_, None) => return Err(Error::Syntax("undeclared XML entity")),
                     },
                 };
                 processor.characters(
@@ -241,15 +274,22 @@ impl<R: AsyncRead + Unpin> Events for XmlEvents<R> {
                 )?;
             }
             Event::Decl(declaration) if !self.root_seen && !self.declaration_seen => {
-                if declaration.version()?.as_ref() != "1.0"
-                    || declaration
-                        .encoding()
-                        .transpose()
-                        .map_err(|_| Error::Syntax("invalid XML encoding declaration"))?
-                        .is_some_and(|encoding| !encoding.eq_ignore_ascii_case("UTF-8"))
-                {
-                    return Err(Error::Unsupported("only UTF-8 XML 1.0"));
+                if declaration.version()?.as_ref() != "1.0" {
+                    return Err(Error::Unsupported("only XML 1.0"));
                 }
+                let encoding = declaration
+                    .encoding()
+                    .transpose()
+                    .map_err(|_| Error::Syntax("invalid XML encoding declaration"))?;
+                // The source has read the document in the encoding, unless
+                // something stands before the declaration.
+                if !is_first && encoding.is_some_and(|name| !name.eq_ignore_ascii_case("UTF-8")) {
+                    return Err(Error::Unsupported(
+                        "an encoding in an XML declaration that does not start the document",
+                    ));
+                }
+                self.standalone =
+                    matches!(declaration.standalone(), Some(Ok(value)) if value.as_ref() == "yes");
                 self.declaration_seen = true;
             }
             Event::Comment(text) => {
@@ -260,14 +300,14 @@ impl<R: AsyncRead + Unpin> Events for XmlEvents<R> {
                 check_xml(text.as_ref())?;
                 processor.capture(&["<?", text.as_ref(), "?>"])?;
             }
-            Event::DocType(doctype) if self.host.is_html_family() && !self.root_seen => {
-                // An external XHTML DTD identifier is informative only; an
-                // internal subset could declare entities and is refused.
-                if doctype.as_ref().contains('[') {
-                    return Err(Error::Unsupported("DTD internal subset"));
+            Event::DocType(doctype) => {
+                if self.root_seen || self.document_type.is_some() {
+                    return Err(Error::Syntax("DOCTYPE must occur once before the root"));
                 }
+                let content = doctype.as_ref();
+                let declared = DocumentType::parse(content, self.standalone, self.limit)?;
+                self.document_type = Some(declared);
             }
-            Event::DocType(_) => return Err(Error::Unsupported("DTD")),
             Event::Decl(_) | Event::Empty(_) => return Err(Error::Syntax("unexpected XML event")),
             Event::Eof if self.root_seen && processor.is_outside_root() => return Ok(false),
             Event::Eof => return Err(Error::Syntax("missing or incomplete document element")),

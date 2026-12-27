@@ -5,20 +5,21 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use quick_xml::events::Event;
-use quick_xml::name::ResolveResult;
-use quick_xml::{NsReader, XmlVersion};
+use quick_xml::name::{NamespaceResolver, ResolveResult};
+use quick_xml::{Reader, XmlVersion};
 use rdf_structural_model::DocumentPosition;
-use tokio::io::{AsyncRead, BufReader, ReadBuf};
+use tokio::io::{AsyncRead, ReadBuf};
 
-use crate::budget::MemoryPlan;
-use crate::{Error, ReaderBuffers};
+use crate::document_type::DocumentType;
+use crate::input::XmlInput;
+use crate::{Config, Error, ReaderBuffers};
 
 const XHTML: &str = "http://www.w3.org/1999/xhtml";
 
 /// A source that keeps a copy of every byte read through it.
 ///
 /// bounded: it records only while the head is read ahead, and the head is
-/// capped by the document byte limit, which the caller applies upstream.
+/// capped by the document byte limit.
 struct Recording<R> {
     source: R,
     recorded: Vec<u8>,
@@ -58,46 +59,82 @@ impl<R: AsyncRead + Unpin> Head<R> {
     ///
     /// Malformed input ends the read-ahead without a base; the extraction
     /// pass that follows reports the error. So does nesting deeper than
-    /// `max_depth`. Only a failure of the source is an error here.
+    /// the depth limit. Only a failure of the source is an error here.
     ///
     /// It reads through `buffers`, which are left ready for the extraction.
     pub(crate) async fn read(
         source: R,
-        plan: MemoryPlan,
-        max_depth: usize,
+        config: &Config,
         buffers: &mut ReaderBuffers,
     ) -> Result<Self, Error> {
         let recording = Recording {
             source,
             recorded: std::mem::take(&mut buffers.xml.head),
         };
-        let mut reader = NsReader::from_reader(BufReader::with_capacity(plan.max_input, recording));
+        let mut reader = Reader::from_reader(XmlInput::new(recording, config));
+        let mut namespaces = NamespaceResolver::default();
+        let mut document_type = None;
+        let mut standalone = false;
         let mut buffer = std::mem::take(&mut buffers.xml.event);
         let mut depth = 0_usize;
-        let mut start;
         let base = loop {
             buffer.clear();
-            start = reader.buffer_position();
-            let event = match reader.read_resolved_event_into_async(&mut buffer).await {
+            reader.get_mut().begin();
+            let event = match reader.read_event_into_async(&mut buffer).await {
                 Ok(event) => event,
-                Err(error @ quick_xml::Error::Io(_)) => return Err(Error::of_tokenizer(error)),
-                Err(_) => break None,
+                Err(error) => match reader.get_ref().read_error(error) {
+                    error @ Error::Io(_) => return Err(error),
+                    _ => break None,
+                },
             };
-            let (namespace, event) = event;
-            let xhtml = matches!(namespace, ResolveResult::Bound(ns) if ns.0 == XHTML);
-            let (element, opens) = match &event {
+            // The document limit ends the head too.
+            if reader.get_mut().consumed().is_err() {
+                break None;
+            }
+            let is_xhtml = |namespaces: &NamespaceResolver, name| {
+                let (namespace, _) = namespaces.resolve_element(name);
+                matches!(namespace, ResolveResult::Bound(ns) if ns.0 == XHTML)
+            };
+            let (element, opens) = match event {
                 Event::Start(element) => (element, true),
                 Event::Empty(element) => (element, false),
                 Event::End(element) => {
-                    if depth <= 2 && xhtml && element.local_name().as_ref() == "head" {
+                    if depth <= 2
+                        && element.local_name().as_ref() == "head"
+                        && is_xhtml(&namespaces, element.name())
+                    {
                         break None;
                     }
+                    namespaces.pop();
                     depth = depth.saturating_sub(1);
+                    continue;
+                }
+                Event::Decl(declaration) => {
+                    standalone = matches!(declaration.standalone(), Some(Ok(value)) if value.as_ref() == "yes");
+                    continue;
+                }
+                Event::DocType(content) => {
+                    let limit = config.max_bytes.get();
+                    match DocumentType::parse(content.as_ref(), standalone, limit) {
+                        Ok(declared) => document_type = Some(declared),
+                        Err(_) => break None,
+                    }
                     continue;
                 }
                 Event::Eof => break None,
                 _ => continue,
             };
+            let element = match &mut document_type {
+                Some(declared) => match declared.plain(element) {
+                    Ok(element) => element,
+                    Err(_) => break None,
+                },
+                None => element,
+            };
+            if namespaces.push(&element).is_err() {
+                break None;
+            }
+            let xhtml = is_xhtml(&namespaces, element.name());
             let name = element.local_name();
             if xhtml && name.as_ref() == "base" {
                 if let Some(href) = element.try_get_attribute("href").ok().flatten() {
@@ -111,18 +148,19 @@ impl<R: AsyncRead + Unpin> Head<R> {
             }
             if opens {
                 depth += 1;
+            } else {
+                namespaces.pop();
             }
-            if depth > max_depth {
+            if depth > config.max_depth.get() {
                 break None;
             }
         };
+        let position = reader.get_ref().event_position();
         let recording = reader.into_inner().into_inner();
         buffers.xml.event = buffer;
-        let bytes = recording.recorded;
-        let start = usize::try_from(start).map_or(bytes.len(), |start| start.min(bytes.len()));
         Ok(Self {
-            position: DocumentPosition::START.after(&bytes[..start]),
-            bytes,
+            position,
+            bytes: recording.recorded,
             rest: recording.source,
             base,
         })

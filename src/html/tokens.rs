@@ -9,8 +9,9 @@ use super::event::HtmlEvent;
 use super::input::{Piece, Place};
 use super::sink::EventSink;
 use crate::budget::Window;
-use crate::xml_input::BYTE_ORDER_MARK;
+use crate::input::BYTE_ORDER_MARK;
 use crate::{Config, Error};
+use xml_input::CharacterEncoding;
 
 /// The html5ever tokenizer with the buffers it consumes.
 ///
@@ -58,6 +59,8 @@ pub(crate) struct HtmlTokens<R> {
     /// The source has more bytes than allowed.
     exceeded: bool,
     ended: bool,
+    /// Whether the caller did not say that the document is in another encoding.
+    is_utf8: bool,
     /// Where the token of the last event starts.
     place: Place,
 }
@@ -85,6 +88,9 @@ impl<R: AsyncRead + Unpin> HtmlTokens<R> {
             opening: true,
             exceeded: false,
             ended: false,
+            is_utf8: config
+                .encoding
+                .is_none_or(|encoding| encoding == CharacterEncoding::UTF_8),
             place: Place::InPiece(0),
         }
     }
@@ -147,6 +153,9 @@ impl<R: AsyncRead + Unpin> HtmlTokens<R> {
 
     /// Read more input behind the unread part, a split character.
     async fn read(&mut self) -> Result<(), Error> {
+        if !self.is_utf8 {
+            return Err(Error::Unsupported("HTML in another encoding than UTF-8"));
+        }
         let kept = self.unread.len();
         self.input.bytes.copy_within(self.unread.clone(), 0);
         self.unread = 0..kept;

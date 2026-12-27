@@ -1,10 +1,14 @@
 //! Terminal reader failures.
 
 use rdf_reasoning::RdfXmlCanonicalError;
+use xml_input::{DoctypeError, EncodingError};
 
 /// A terminal input, or extraction failure.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// The characters of an XML document cannot be read.
+    #[error(transparent)]
+    Encoding(#[from] EncodingError),
     #[error("XML parsing failed: {0}")]
     Xml(#[from] quick_xml::Error),
     #[error("input reading failed: {0}")]
@@ -33,6 +37,22 @@ pub enum Error {
     ElementLimit { limit: usize },
     #[error("the document expands to more than {limit} bytes")]
     ExpansionLimit { limit: u64 },
+    /// The document uses an entity that is not in it.
+    #[error("XML entity {name} is external, and nothing external is ever fetched")]
+    ExternalEntity {
+        /// The name of the entity.
+        name: String,
+    },
+    /// The document uses an entity that it does not declare itself. Its
+    /// DOCTYPE names an external DTD or refers to a parameter entity, which
+    /// may declare it.
+    #[error("undeclared XML entity: the external DTD and parameter entities were not read")]
+    ExternalSubset,
+    #[error("XML entity references nest deeper than {limit}")]
+    EntityDepthLimit {
+        /// The deepest nesting that is read.
+        limit: usize,
+    },
     /// A statement needs the IRI of a relative reference where no base is
     /// known. Give the document's location to
     /// [`Config::new`](crate::Config::new).
@@ -60,11 +80,42 @@ impl Error {
         !matches!(self, Self::Io(_) | Self::Interrupted | Self::Failed)
     }
 
+    /// Whether the error is about the document as a whole: its encoding is not
+    /// one that can be read, however much of it was read to see that.
+    pub(crate) const fn is_at_start(&self) -> bool {
+        matches!(
+            self,
+            Self::Encoding(
+                EncodingError::Unsupported { .. }
+                    | EncodingError::Contradiction { .. }
+                    | EncodingError::NoByteOrderMark
+                    | EncodingError::DeclarationLimit { .. }
+            )
+        )
+    }
+
     /// The failure of the XML tokenizer, or of the source behind it.
     pub(crate) fn of_tokenizer(error: quick_xml::Error) -> Self {
         match error {
             quick_xml::Error::Io(error) => Self::Io(std::io::Error::new(error.kind(), error)),
             error => Self::Xml(error),
+        }
+    }
+}
+
+impl From<DoctypeError> for Error {
+    fn from(error: DoctypeError) -> Self {
+        match error {
+            DoctypeError::Syntax(message) => Self::Syntax(message),
+            DoctypeError::Unsupported(message) => Self::Unsupported(message),
+            DoctypeError::ExternalEntity { name } => Self::ExternalEntity { name },
+            DoctypeError::ExternalSubset => Self::ExternalSubset,
+            DoctypeError::DepthLimit { limit } => Self::EntityDepthLimit { limit },
+            DoctypeError::ExpansionLimit { limit } | DoctypeError::TagLimit { limit } => {
+                Self::ExpansionLimit {
+                    limit: limit as u64,
+                }
+            }
         }
     }
 }

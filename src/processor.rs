@@ -12,6 +12,7 @@ use crate::buffers::ProcessorBuffers;
 use crate::curie::InitialContext;
 use crate::datetime::TimeDatatype;
 use crate::declared::DeclaredPrefixes;
+use crate::document_type::DocumentType;
 use crate::emit::emit_literals;
 use crate::expansion::Expansion;
 use crate::frame::{Frame, LiteralContent, current_subject};
@@ -90,6 +91,15 @@ impl Processor {
             self.text.push_str(decoded);
         }
         Ok(())
+    }
+
+    /// Append the text of a reference to a declared entity.
+    pub(crate) fn replacement(&mut self, text: &str) -> Result<(), Error> {
+        let mut markup = String::new();
+        if self.captures_xml() {
+            DocumentType::escape(&mut markup, text);
+        }
+        self.characters(&[&markup], text)
     }
 
     /// Append markup to the open XML literals.

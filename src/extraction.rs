@@ -118,7 +118,11 @@ impl<E: Events> Extraction<E> {
         if let Err(error) = &result {
             self.stage = Stage::Failed;
             if error.is_in_document() {
-                self.failed_at = Some(self.events.position());
+                self.failed_at = Some(if error.is_at_start() {
+                    DocumentPosition::START
+                } else {
+                    self.events.position()
+                });
             }
         }
         Ok(result?.map(|statement| {
