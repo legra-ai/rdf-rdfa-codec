@@ -68,7 +68,8 @@ async fn entities_stand_for_their_text() {
     assert_eq!(seen[0], "\"1&2< \"\n");
 }
 
-/// The canonicalizer knows none of the entities of the document.
+/// The canonicalizer knows none of the entities of the document. White space
+/// of an entity in an attribute is a space.
 #[tokio::test]
 async fn an_xml_literal_has_the_text_of_its_entities() {
     let subset = "<!ENTITY a '&#38;#60;&#38;#38;é&#13;'><!ENTITY n 'urn:n'>\
@@ -76,14 +77,14 @@ async fn an_xml_literal_has_the_text_of_its_entities() {
     let body = "<p property='e:p' datatype='rdf:XMLLiteral'>&a;<b xmlns='&n;'>&#38;</b></p>";
     assert_eq!(
         objects(subset, body).await.unwrap(),
-        ["&lt;&amp;é&#xD;<b xmlns=\"urn:n\" title=\"&lt;&amp;é&#xD;\">&amp;</b>"]
+        ["&lt;&amp;é&#xD;<b xmlns=\"urn:n\" title=\"&lt;&amp;é \">&amp;</b>"]
     );
 }
 
 #[tokio::test]
 async fn attributes_have_the_defaults_of_the_document() {
     let subset = "<!ATTLIST p property NMTOKENS '  e:p  e:q ' content CDATA 'v'>\
-        <!ATTLIST b xmlns CDATA 'urn:other' xmlns:x CDATA 'urn:x#' property CDATA 'x:p'\
+        <!ATTLIST b xmlns CDATA 'urn:other' xmlns:x CDATA 'urn:x#' property CDATA 'x:p' \
          content CDATA #FIXED 'w'>";
     assert_eq!(
         objects(subset, "<p/><p content='u'></p><b/>")
@@ -102,13 +103,16 @@ async fn the_base_may_need_the_declarations() {
     ] {
         let document = format!(
             "<!DOCTYPE html [{subset}]><html xmlns='{XHTML}'><head>{base}</head>\
-             <body><p about='' typeof='rdfs:Class'/></body></html>"
+             <body><p property='rdfs:seeAlso' resource='z'/></body></html>"
         );
         for host in [Host::Xhtml, Host::Xhtml1] {
             let source = Pieces::new(document.as_bytes(), 7);
             let (triples, failure) = AnyReader::outcome(host, source, &config("e")).await;
             assert!(failure.is_none(), "{failure:?}");
-            assert!(format!("{triples:?}").contains("http://b.org/x/y"));
+            let Term::Iri(object) = triples[0].object() else {
+                panic!("{triples:?}");
+            };
+            assert_eq!(object.as_str(), "http://b.org/x/z");
         }
     }
 }
