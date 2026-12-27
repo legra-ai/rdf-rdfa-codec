@@ -138,7 +138,7 @@ impl<E: Events> Extraction<E> {
                     let more = self.events.step(&mut self.out).await;
                     self.reading = false;
                     if std::mem::take(&mut self.out.json_ld_script) {
-                        self.scripts.add(self.events.position());
+                        self.scripts.add(|| self.events.position());
                     }
                     if !more? {
                         self.stage = Stage::Ending;
