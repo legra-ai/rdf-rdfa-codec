@@ -23,7 +23,7 @@ rdf-reasoning = "2.23.34"
 rdf-structural-model = "0.7.39"
 thiserror = "2"
 tokio = { version = "1", features = ["io-util"] }
-xml-input = "0.0.3"
+xml-input = "0.0.4"
 xsd-datatypes = "0.1.0-alpha.5"
 
 [dev-dependencies]
