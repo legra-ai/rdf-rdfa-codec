@@ -24,6 +24,15 @@ Descendant properties of this form keep the subject. Named safe CURIEs such as
 `_:item` use the caller-assigned document scope from
 `Config::with_blank_node_scope`. Use a distinct scope for each independent
 document. The empty reference `_:` names one blank node in that document.
+
+Every label that the reader gives a blank node can be written in every RDF
+syntax, the same page gives the same labels in every read, and no two nodes share
+one. A label of the page stays as it is if RDF/XML and Turtle allow it. One that they
+don't allow, such as `_:1` or `_:a/b`, becomes `_-x` with its bytes in hexadecimal. A
+node that the page doesn't name gets a label such as `_-42`. The rule is
+`BlankNodeLabel` of `rdf-structural-model`, which also gives the label of the page
+back.
+
 Prefix declarations accept Unicode XML NCNames. Relative prefix bindings
 retain their spelling until expansion against the active base. XML namespace bindings are
 normalized before RDFa expansion and qualified-attribute dispatch. Blank-node references require a document scope. An unresolved safe CURIE

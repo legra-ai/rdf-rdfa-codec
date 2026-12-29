@@ -27,6 +27,7 @@ mod json_ld_scripts;
 mod lists;
 mod open;
 mod outbox;
+mod page_node;
 mod processor;
 mod resource;
 mod start;

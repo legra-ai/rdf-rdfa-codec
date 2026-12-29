@@ -8,6 +8,7 @@ use crate::attributes::Attributes;
 use crate::base::Base;
 use crate::curie::{CurieScope, InitialContext};
 use crate::declared::DeclaredPrefixes;
+use crate::page_node::PageNode;
 use crate::resource::Resource;
 use crate::statement::Datatype;
 use crate::terms::{check_declared, tokens, xml_space};
@@ -216,10 +217,8 @@ pub(crate) fn anonymous_resource(config: &Config, element_end: u64) -> Result<Re
     let scope = config.blank_node_scope.as_ref().ok_or(Error::Unsupported(
         "anonymous resource requires a document scope",
     ))?;
-    // Start events end at distinct offsets. A space is illegal in an explicit
-    // CURIE reference, so these labels cannot alias labels declared in the input.
-    let blank = BlankNodeId::try_new(scope.clone(), format!("generated {element_end}"))
-        .expect("generated labels are nonempty");
+    // Start events end at distinct offsets.
+    let blank = PageNode::Element(element_end).identity(scope);
     Ok(Resource::Known(Subject::BlankNode(blank)))
 }
 
@@ -249,16 +248,8 @@ pub(crate) fn resource(
         let scope = config.blank_node_scope.as_ref().ok_or(Error::Unsupported(
             "blank-node CURIE requires a document scope",
         ))?;
-        // The empty reference names one document-level node. Its internal
-        // label cannot be spelled by a labelled blank CURIE.
-        let label = if label.is_empty() {
-            "empty reference"
-        } else {
-            label
-        };
-        return BlankNodeId::try_new(scope.clone(), label.to_owned())
-            .map(|blank| Some(Resource::Known(Subject::BlankNode(blank))))
-            .map_err(|_| Error::Syntax("invalid blank-node CURIE reference"));
+        let blank = PageNode::Named(label).identity(scope);
+        return Ok(Some(Resource::Known(Subject::BlankNode(blank))));
     }
     let scopes = std::iter::once(frame).chain(parents.iter().rev());
     let syntax = if bracketed {
