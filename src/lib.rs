@@ -15,6 +15,8 @@ mod emit;
 mod error;
 mod expansion;
 mod extraction;
+#[cfg(feature = "format")]
+mod format;
 mod frame;
 mod head;
 mod host;
@@ -37,6 +39,8 @@ mod xml_reader;
 pub use buffers::ReaderBuffers;
 pub use config::{ByteLimit, Config};
 pub use error::Error;
+#[cfg(feature = "format")]
+pub use format::{RdfaFormat, RdfaTriples};
 pub use html::HtmlReader;
 pub use json_ld_scripts::JsonLdScripts;
 pub use memory_budget::reader::{MemoryBudget, MemoryBudgetError};

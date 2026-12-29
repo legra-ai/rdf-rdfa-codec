@@ -187,6 +187,24 @@ The rest of the document is read on demand. Held-back pattern statements and
 holds one document and releases it before it returns, so memory does not
 accumulate across documents.
 
+## As a format for any program
+
+A loader or a validator that takes any `OntologyFormat` of `owl-structural-model`
+needs no codec of its own. With the feature `format`, `RdfaFormat` gives the triples of
+RDFa in web pages, and `RdfFormat` of `owl-rdf-mapping` makes an ontology of them:
+
+```toml
+rdf-rdfa-codec = { version = "0.0", features = ["format"] }
+```
+
+This crate depends on no mapping to OWL. An error has its line, and the error of
+this crate as its cause. One of the kind `Limit` is about a valid document that needs
+more room, and one of the kind `Source` about the bytes that could not be read.
+
+A page can also hold JSON-LD, which isn't RDFa. The document that is opened says how
+many scripts with it were not read. A page is XHTML if its name ends in `.xhtml`, and
+HTML otherwise.
+
 ## Encodings and document type declarations
 
 > **Text that is already decoded.** `new` takes the bytes of the document as they

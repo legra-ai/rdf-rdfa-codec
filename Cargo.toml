@@ -11,6 +11,13 @@ keywords = ["rdf", "rdfa", "html", "semantic-web", "linked-data"]
 categories = ["parser-implementations", "encoding"]
 include = ["/src", "/tests", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE"]
 
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+# `RdfaFormat`: RDFa in web pages for a program that takes any ontology format.
+format = ["dep:owl-structural-model"]
+
 [dependencies]
 encoding_rs = { version = "0.8.44", default-features = false }
 html5ever = "0.40.1"
@@ -19,6 +26,7 @@ iri-rfc3987 = "0.3.31"
 memchr = "2"
 memory-budget = { version = "0.1.35", default-features = false }
 quick-xml = { version = "0.43.0", features = ["async-tokio"] }
+owl-structural-model = { version = "2.3.54", features = ["format"], optional = true }
 rdf-reasoning = "2.23.34"
 rdf-structural-model = "0.7.39"
 thiserror = "2"
