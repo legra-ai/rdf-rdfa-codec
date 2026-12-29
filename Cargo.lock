@@ -1926,7 +1926,7 @@ dependencies = [
 
 [[package]]
 name = "rdf-rdfa-codec"
-version = "0.0.30"
+version = "0.0.31"
 dependencies = [
  "encoding_rs",
  "graph-rdfa-processor",
