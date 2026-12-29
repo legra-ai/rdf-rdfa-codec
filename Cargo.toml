@@ -39,10 +39,10 @@ encoding_rs = "0.8.44"
 graph-rdfa-processor = "0.4.0"
 oxixml-rdfa = "0.1.3"
 rudof_rdfa = "0.3.49"
-rdf-jsonld-codec = "0.0.55"
+rdf-jsonld-codec = "0.0.56"
 rdf-line-codec = "0.0.41"
-rdf-turtle-codec = "0.0.65"
-rdf-xml-codec = "0.0.56"
+rdf-turtle-codec = "0.0.66"
+rdf-xml-codec = "0.0.57"
 oxigraph = { version = "0.5", default-features = false }
 regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
