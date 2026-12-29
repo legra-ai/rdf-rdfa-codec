@@ -15,8 +15,13 @@ updates:
         - iri-namespace
         - iri-rfc3987
         - memory-budget
+        - owl-structural-model
+        - rdf-jsonld-codec
+        - rdf-line-codec
         - rdf-reasoning
         - rdf-structural-model
+        - rdf-turtle-codec
+        - rdf-xml-codec
         - rhusky
         - xml-input
         - xsd-datatypes
@@ -34,8 +39,13 @@ updates:
           - iri-namespace
           - iri-rfc3987
           - memory-budget
+          - owl-structural-model
+          - rdf-jsonld-codec
+          - rdf-line-codec
           - rdf-reasoning
           - rdf-structural-model
+          - rdf-turtle-codec
+          - rdf-xml-codec
           - rhusky
           - xml-input
           - xsd-datatypes

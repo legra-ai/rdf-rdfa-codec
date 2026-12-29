@@ -31,6 +31,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ar_archive_writer"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "523e5e187fff36fcb8d1d19ccf0ca4ca43ec3d158316057f66dc6f72716bc5ec"
+dependencies = [
+ "object",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1180,6 +1189,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "object"
+version = "0.39.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1735,6 +1753,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "psm"
+version = "0.1.32"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4dcd034599e63b970727f70d79e02d62390a4a84f7c6b827c27c46d5ac3fa622"
+dependencies = [
+ "ar_archive_writer",
+ "cc",
+]
+
+[[package]]
 name = "quick-xml"
 version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1925,6 +1953,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "rdf-jsonld-codec"
+version = "0.0.53"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c4dc52c39c7a015c35830894a405da0363c7f468aa2e18549abcd294ed01a67f"
+dependencies = [
+ "borrow-or-share",
+ "iri-rfc3987",
+ "memory-budget",
+ "rdf-structural-model",
+ "rdf-winnow",
+ "ryu-js",
+ "serde_json",
+ "stacker",
+ "thiserror",
+ "tokio",
+ "xsd-datatypes",
+]
+
+[[package]]
+name = "rdf-line-codec"
+version = "0.0.41"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "988e53aa38f7ab97e668a6e16c355941058432c26a53abbfb4d16f4cc07966a6"
+dependencies = [
+ "borrow-or-share",
+ "iri-rfc3987",
+ "memchr",
+ "memory-budget",
+ "rdf-structural-model",
+ "rdf-winnow",
+ "thiserror",
+ "tokio",
+ "winnow 1.0.5",
+]
+
+[[package]]
 name = "rdf-rdfa-codec"
 version = "0.0.31"
 dependencies = [
@@ -1939,8 +2003,12 @@ dependencies = [
  "oxigraph",
  "oxixml-rdfa",
  "quick-xml 0.43.0",
+ "rdf-jsonld-codec",
+ "rdf-line-codec",
  "rdf-reasoning",
  "rdf-structural-model",
+ "rdf-turtle-codec",
+ "rdf-xml-codec",
  "regex",
  "rudof_rdfa",
  "serde_json",
@@ -1967,15 +2035,62 @@ dependencies = [
 
 [[package]]
 name = "rdf-structural-model"
-version = "0.7.46"
+version = "0.7.48"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ec948841e79fd09482ddea68e8396a4d18e90c8bea5ea1246e406ce5fe2fce9"
+checksum = "a4fc257b3bd52899e624c4b3de3da8a3272258a082f243ee216075f5f28be75d"
 dependencies = [
  "borrow-or-share",
  "iri-rfc3987",
  "rhusky",
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "rdf-turtle-codec"
+version = "0.0.63"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "494682a39ddf16bcffa96dc1e9ace1fc1e83fc72b39afb9383fd9ffa2d2b7997"
+dependencies = [
+ "borrow-or-share",
+ "iri-namespace",
+ "iri-rfc3987",
+ "memchr",
+ "memory-budget",
+ "rdf-structural-model",
+ "rdf-winnow",
+ "tokio",
+]
+
+[[package]]
+name = "rdf-winnow"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b78ac6db4cf355c05811a50eeb785a1f309c18d10d9e30e2fce9caa24f8729e4"
+dependencies = [
+ "iri-namespace",
+ "iri-rfc3987",
+ "memchr",
+ "rhusky",
+ "winnow 1.0.5",
+]
+
+[[package]]
+name = "rdf-xml-codec"
+version = "0.0.55"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "28a9bb3d1f7756722bc3c2667a54daa1dc6f00b3732355d864e76e9b50110378"
+dependencies = [
+ "borrow-or-share",
+ "iri-namespace",
+ "iri-rfc3987",
+ "memchr",
+ "memory-budget",
+ "quick-xml 0.43.0",
+ "rdf-structural-model",
+ "thiserror",
+ "tokio",
+ "xml-input",
 ]
 
 [[package]]
@@ -2680,6 +2795,19 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+[[package]]
+name = "stacker"
+version = "0.1.25"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "707f49d46706bacf8a2b00d51dace3f9de527c13eec3778f570c411f89e69967"
+dependencies = [
+ "cc",
+ "cfg-if",
+ "libc",
+ "psm",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "string_cache"
@@ -3441,9 +3569,9 @@ dependencies = [
 
 [[package]]
 name = "xsd-datatypes"
-version = "0.1.0-alpha.15"
+version = "0.1.0-alpha.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aad474fd73e5f11e208f09a0aa6a995a3a10791607570409b0f0aed65ec7817c"
+checksum = "2404bf7ae0db615617ae540e1953b1bec8af76bf135872933b420a1953c0920e"
 dependencies = [
  "num-bigint",
  "rhusky",

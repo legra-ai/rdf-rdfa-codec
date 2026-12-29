@@ -2,7 +2,7 @@ use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
 use rdf_rdfa_codec::{ByteLimit, Config, Error, XmlReader};
-use rdf_structural_model::{LanguageTag, Literal, Subject, Term, Triple};
+use rdf_structural_model::{BlankNodeLabel, LanguageTag, Literal, Subject, Term, Triple};
 use tokio::io::AsyncRead;
 
 async fn drain(source: impl AsyncRead + Unpin, config: &Config) -> Result<Vec<Triple>, Error> {
@@ -1192,9 +1192,11 @@ async fn hanging_inlist_relations_complete_against_the_captured_list_even_after_
             Term::Iri(iri("urn:second")),
         ]]
     );
+    // A `%` can't be written in a label.
+    let label = BlankNodeLabel::Document("list%20cell%200").to_string();
     assert!(graph.iter().any(|triple| {
         triple.predicate().as_str() == "urn:ex:asserted" &&
-            matches!(triple.object(), Term::BlankNode(node) if node.label() == "list%20cell%200") &&
+            matches!(triple.object(), Term::BlankNode(node) if node.label() == label) &&
             graph.iter().all(|candidate| {
                 candidate.predicate().as_str() != "http://www.w3.org/1999/02/22-rdf-syntax-ns#first"
                     || !matches!((candidate.subject(), triple.object()), (Subject::BlankNode(a), Term::BlankNode(b)) if a == b)

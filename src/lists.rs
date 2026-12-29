@@ -5,6 +5,7 @@ use rdf_structural_model::{BlankNodeId, Subject, Term, Triple};
 
 use crate::budget::RETAINED_ENTRIES;
 use crate::outbox::Outbox;
+use crate::page_node::PageNode;
 use crate::resource::Resource;
 use crate::statement::{Object, Statement};
 use crate::{Config, Error};
@@ -71,10 +72,7 @@ impl Lists {
         self.next_cell = index
             .checked_add(1)
             .ok_or(Error::Syntax("exhausted RDFa list cell identities"))?;
-        // Explicit blank CURIEs cannot contain a space. Other synthetic
-        // RDFa identities use distinct prefixes in the same document scope.
-        let cell = BlankNodeId::try_new(scope.clone(), format!("list cell {index}"))
-            .expect("generated list label is nonempty");
+        let cell = PageNode::ListCell(index).identity(scope);
         let list = self.entry(owner, predicate)?;
         if let Some((_, tail)) = &mut list.nodes {
             let previous = std::mem::replace(tail, cell.clone());
