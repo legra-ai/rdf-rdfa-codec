@@ -31,7 +31,7 @@ rdf-reasoning = "2.23.34"
 rdf-structural-model = "0.7.48"
 thiserror = "2"
 tokio = { version = "1", features = ["io-util"] }
-xml-input = "0.0.5"
+xml-input = "0.0.6"
 xsd-datatypes = "0.1.0-alpha.5"
 
 [dev-dependencies]
@@ -39,10 +39,10 @@ encoding_rs = "0.8.44"
 graph-rdfa-processor = "0.4.0"
 oxixml-rdfa = "0.1.3"
 rudof_rdfa = "0.3.49"
-rdf-jsonld-codec = "0.0.56"
-rdf-line-codec = "0.0.41"
-rdf-turtle-codec = "0.0.66"
-rdf-xml-codec = "0.0.57"
+rdf-jsonld-codec = "0.0.57"
+rdf-line-codec = "0.0.42"
+rdf-turtle-codec = "0.0.67"
+rdf-xml-codec = "0.0.59"
 oxigraph = { version = "0.5", default-features = false }
 regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
