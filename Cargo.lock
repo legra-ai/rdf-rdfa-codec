@@ -2297,9 +2297,9 @@ dependencies = [
 
 [[package]]
 name = "rudof_rdfa"
-version = "0.3.52"
+version = "0.3.53"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "35b28d7686e02c0f73d0ae752ab8e9137f0572d2c4bcc44b9e0a640cf1d5e32e"
+checksum = "7e1625e425fdf5c3870af70e7278a8db00b31121f7a15e2be1be8f1d6bb2b09a"
 dependencies = [
  "prefixmap",
  "regex",
