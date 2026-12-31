@@ -39,10 +39,10 @@ encoding_rs = "0.8.44"
 graph-rdfa-processor = "0.4.0"
 oxixml-rdfa = "0.1.3"
 rudof_rdfa = "0.3.49"
-rdf-jsonld-codec = "0.0.59"
+rdf-jsonld-codec = "0.0.60"
 rdf-line-codec = "0.0.42"
-rdf-turtle-codec = "0.0.68"
-rdf-xml-codec = "0.0.61"
+rdf-turtle-codec = "0.0.70"
+rdf-xml-codec = "0.0.62"
 # Match the RDF 1.2 terms enabled by the comparison parsers in the SPARQL evaluator.
 oxigraph = { version = "0.5", default-features = false, features = ["rdf-12"] }
 regex = "1"
