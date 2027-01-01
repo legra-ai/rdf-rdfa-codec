@@ -2015,7 +2015,7 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tokio",
- "xml-input",
+ "xml-input 0.0.7",
  "xsd-datatypes",
 ]
 
@@ -2091,7 +2091,7 @@ dependencies = [
  "rdf-structural-model",
  "thiserror",
  "tokio",
- "xml-input",
+ "xml-input 0.0.6",
 ]
 
 [[package]]
@@ -3560,6 +3560,19 @@ name = "xml-input"
 version = "0.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d38703cdf76ef39bc9da77c5eac7843c6764fe814fc1510ccfcd5be7c12a12df"
+dependencies = [
+ "encoding_rs",
+ "iri-namespace",
+ "memchr",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "xml-input"
+version = "0.0.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8228278687d61f88d24ba565ebaa33b0245724ea34e56f3be394e2ed0f45935e"
 dependencies = [
  "encoding_rs",
  "iri-namespace",
