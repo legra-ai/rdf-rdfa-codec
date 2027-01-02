@@ -2015,7 +2015,7 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tokio",
- "xml-input 0.0.7",
+ "xml-input 0.0.8",
  "xsd-datatypes",
 ]
 
@@ -2049,9 +2049,9 @@ dependencies = [
 
 [[package]]
 name = "rdf-turtle-codec"
-version = "0.0.71"
+version = "0.0.72"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc442e5d5302d265792116731f29a03bcddd032e558b6f1c3fe8dc13c88287a4"
+checksum = "dddecbfacf30a04262553b6984f8d08490145a06573cc19a5d8b1f99079a11b4"
 dependencies = [
  "borrow-or-share",
  "iri-namespace",
@@ -2078,9 +2078,9 @@ dependencies = [
 
 [[package]]
 name = "rdf-xml-codec"
-version = "0.0.64"
+version = "0.0.66"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c5d6678a7fdb25ad9587ed17cd8329ced0a0da91ad2e9d485d54c76f3b2d45c"
+checksum = "c500b3dc700647ffa0f8469b2ac28084abcd862fa1759603642e78454f10019a"
 dependencies = [
  "borrow-or-share",
  "iri-namespace",
@@ -3570,9 +3570,9 @@ dependencies = [
 
 [[package]]
 name = "xml-input"
-version = "0.0.7"
+version = "0.0.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8228278687d61f88d24ba565ebaa33b0245724ea34e56f3be394e2ed0f45935e"
+checksum = "b87551c436f18bf80018f25fbf4be194ba72a54f22bab273bc11da8d0185ad8e"
 dependencies = [
  "encoding_rs",
  "iri-namespace",
