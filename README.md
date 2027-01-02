@@ -133,8 +133,9 @@ processing with these host-language rules:
 - `head` and `body` with `typeof` and no `about` describe the document.
 - In HTML+RDFa, `<time>` uses `datetime` or its text as the value. Without
   `datatype`, the value is typed as `xsd:date`, `xsd:time`,
-  `xsd:dateTime`, `xsd:gYearMonth`, `xsd:gYear` or `xsd:duration` by its
-  lexical form, and is otherwise a plain literal. `content` wins.
+  `xsd:dateTime`, `xsd:gYearMonth`, `xsd:gYear` or `xsd:duration` if it is
+  valid for that datatype, and is otherwise a plain literal: `2012-02-30` is
+  not a date. `content` wins.
 - In HTML+RDFa, `rel` and `rev` beside `property` keep only CURIE and
   IRI values.
 - In HTML+RDFa, a resource that has an `rdfa:copy` link to an

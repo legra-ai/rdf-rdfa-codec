@@ -106,7 +106,9 @@ async fn time_values_are_typed_by_lexical_form() {
         <time property="ex:b">00:00:00</time>
         <time property="ex:c" datetime="P1D"></time>
         <time property="ex:d" datetime="2012-03-18" datatype="xsd:string"></time>
-        <time property="ex:e"> 2012</time>"#;
+        <time property="ex:e"> 2012</time>
+        <time property="ex:f" datetime="2012-02-30"></time>
+        <time property="ex:g">24:30:00</time>"#;
     let document = format!("<body prefix=\"ex: https://example.org/\">{document}</body>");
     let triples = html(&document, &config(4096)).await.unwrap();
     for (predicate, lexical, datatype) in [
@@ -115,6 +117,8 @@ async fn time_values_are_typed_by_lexical_form() {
         ("c", "P1D", "duration"),
         ("d", "2012-03-18", "string"),
         ("e", " 2012", "string"),
+        ("f", "2012-02-30", "string"),
+        ("g", "24:30:00", "string"),
     ] {
         let Term::Literal(literal) =
             find(&triples, &format!("https://example.org/{predicate}")).object()

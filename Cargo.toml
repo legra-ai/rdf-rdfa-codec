@@ -32,7 +32,7 @@ rdf-structural-model = "0.7.48"
 thiserror = "2"
 tokio = { version = "1", features = ["io-util"] }
 xml-input = "0.0.7"
-xsd-datatypes = "0.1.0-alpha.5"
+xsd-datatypes = "0.1.0-alpha.20"
 
 [dev-dependencies]
 encoding_rs = "0.8.44"
